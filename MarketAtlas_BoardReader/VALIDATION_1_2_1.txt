@@ -1,0 +1,8 @@
+Market Atlas Board Reader v1.2.1 검증 기록
+
+- app.js: 브라우저 API 미지원 조건에서 로컬 폴더 UI 전체를 숨기던 코드를 제거하고, 데스크톱에서 UI를 항상 표시하도록 수정했습니다.
+- HTTPS 및 showDirectoryPicker 미지원 시 버튼 클릭 후 안내하도록 수정했습니다.
+- 모바일은 Google Drive 기본 정책을 유지합니다.
+- index.html의 CSS/JS 참조에 v1.2.1 캐시 무효화 쿼리를 추가했습니다.
+- JavaScript 구문 검사 및 ZIP 무결성 검사는 별도 실행 결과를 기준으로 기록합니다.
+- 실제 Google OAuth, Drive, Windows 폴더 선택, 모바일 브라우저 E2E 검증은 배포 후 사용자 환경에서 필요합니다.

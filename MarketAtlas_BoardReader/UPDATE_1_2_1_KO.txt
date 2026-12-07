@@ -1,0 +1,12 @@
+Market Atlas Board Reader v1.2.1 수정 사항
+
+1. Windows 데스크톱에서는 로컬 MyData 연결 영역을 브라우저 기능 감지 결과와 관계없이 표시합니다.
+2. 폴더 선택 API가 지원되지 않거나 HTTPS가 아닌 경우 버튼을 숨기지 않고, 클릭 시 구체적인 안내를 표시합니다.
+3. Android/iPhone/iPad 등 모바일에서는 기존 정책대로 Google Drive를 기본 경로로 사용하며 로컬 폴더 선택 영역을 숨깁니다.
+4. app.js, styles.css, config.js에 버전 쿼리 문자열을 추가하여 이전 파일이 브라우저 캐시에 남는 문제를 줄였습니다.
+5. 기존 MyData 저장 구조, 게시글 URL, Google Drive 읽기 전용 연결, IndexedDB 캐시 기능은 유지합니다.
+
+배포 방법
+- ZIP 내부 MarketAtlas_BoardReader 폴더 안의 파일과 .github 폴더를 GitHub 저장소 최상위에 업로드합니다.
+- GitHub Actions Pages 배포 완료 후 Ctrl+Shift+R로 새로고침합니다.
+- Windows Chrome에서 초기 화면의 'PC 로컬 MyData 연결 (우선 사용)' 영역이 표시되는지 확인합니다.
