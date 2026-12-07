@@ -1,0 +1,18 @@
+Market Atlas Board Reader 배포 체크리스트
+
+[ ] Google Cloud 프로젝트 생성
+[ ] Google Drive API 활성화
+[ ] OAuth 동의 화면 설정 및 본인 계정 Test user 등록
+[ ] OAuth Web Client 생성
+[ ] Authorized JavaScript origin에 https://barearth.github.io 등록
+[ ] MarketAtlas_BoardReader GitHub Public repository 생성
+[ ] 프로젝트 파일을 저장소 최상위에 Push
+[ ] Settings > Pages > Source = GitHub Actions
+[ ] Pages 배포 완료 확인
+[ ] Reader에서 OAuth Client ID 저장
+[ ] Google Drive 로그인
+[ ] MyData 폴더 선택
+[ ] 테스트 게시글 링크 열기
+[ ] Market Atlas v3.20.59에서 Atlas Reader 링크 복사 후 외부 프로그램에서 열기
+
+주의: GitHub 저장소에 MyData, 게시글, 사진, Access Token, Client Secret을 올리지 마십시오.

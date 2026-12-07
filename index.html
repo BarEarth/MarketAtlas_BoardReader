@@ -1,0 +1,69 @@
+<!doctype html>
+<html lang="ko">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width,initial-scale=1">
+  <meta name="robots" content="noindex,nofollow,noarchive">
+  <meta name="referrer" content="no-referrer">
+  <meta name="theme-color" content="#101820">
+  <title>Atlas Reader</title>
+  <link rel="stylesheet" href="./styles.css">
+  <script src="./config.js"></script>
+  <script src="https://accounts.google.com/gsi/client" async defer></script>
+  <script src="./app.js" defer></script>
+</head>
+<body>
+  <header class="topbar">
+    <a class="brand" href="./" aria-label="Atlas Reader 홈"><span class="brand-mark">A</span><span>ATLAS <b>READER</b></span></a>
+    <div class="top-actions">
+      <span id="authState" class="status">연결 전</span>
+      <button id="signInBtn" class="primary">Google Drive 연결</button>
+      <button id="signOutBtn" class="ghost hidden">연결 해제</button>
+    </div>
+  </header>
+
+  <main class="shell">
+    <section id="setupPanel" class="panel setup-panel">
+      <div class="eyebrow">PRIVATE DRIVE READER</div>
+      <h1>Market Atlas 게시글을<br>독립적으로 열람합니다.</h1>
+      <p class="lede">Market Atlas의 START.bat 없이 브라우저에서 게시글을 엽니다. 원본 게시글과 사진은 Google Drive에 그대로 보관됩니다.</p>
+      <div class="notice"><strong>비공개 기본 설정</strong><br>게시글은 공개 웹사이트에 복사하지 않습니다. Google 로그인 후 선택한 MyData 폴더의 게시글을 읽습니다. OAuth 권한 자체는 계정이 접근할 수 있는 Drive 파일에 대한 읽기 전용 범위이므로, 승인 화면의 권한 설명을 확인하십시오. 이 뷰어는 파일을 수정하거나 삭제하지 않습니다.</div>
+      <div id="clientConfig" class="config-box">
+        <label for="clientIdInput">Google OAuth 웹 클라이언트 ID</label>
+        <div class="inline-input"><input id="clientIdInput" autocomplete="off" placeholder="xxxx.apps.googleusercontent.com"><button id="saveClientIdBtn" class="secondary">저장</button></div>
+        <small>Google Cloud Console에서 발급한 OAuth 2.0 웹 애플리케이션 클라이언트 ID를 입력합니다. 클라이언트 ID는 비밀번호가 아닙니다.</small>
+      </div>
+      <div id="folderPanel" class="folder-panel hidden">
+        <div class="section-row"><div><h2>MyData 폴더 연결</h2><p>Google Drive에서 기존 MyData 폴더를 한 번 선택합니다.</p></div><button id="findFoldersBtn" class="secondary">MyData 폴더 찾기</button></div>
+        <div id="folderChoices" class="folder-choices"></div>
+        <div id="selectedFolder" class="selected-folder"></div>
+      </div>
+      <div id="setupMessage" class="message" role="status">먼저 Google OAuth 클라이언트 ID를 설정한 뒤 Google Drive에 연결하십시오.</div>
+    </section>
+
+    <section id="readerPanel" class="reader-panel hidden">
+      <div class="reader-toolbar">
+        <div><div class="eyebrow">READ ONLY · GOOGLE DRIVE</div><div id="sourceLabel" class="source-label">MyData 연결됨</div></div>
+        <button id="changeFolderBtn" class="ghost">저장 폴더 변경</button>
+      </div>
+      <div id="loading" class="loading hidden"><span class="spinner"></span><span id="loadingText">게시글을 불러오는 중입니다.</span></div>
+      <div id="errorPanel" class="error-panel hidden"></div>
+      <article id="postView" class="post-view hidden">
+        <div id="postMeta" class="post-meta"></div>
+        <h1 id="postTitle" class="post-title"></h1>
+        <div id="postBody" class="post-body"></div>
+        <div id="postImages" class="post-images"></div>
+        <div id="postAttachments" class="post-attachments"></div>
+        <section id="commentsSection" class="comments-section"><h2>댓글 <span id="commentCount">0</span></h2><div id="commentsList"></div></section>
+        <div class="reader-footer">Atlas Reader · 읽기 전용</div>
+      </article>
+      <section id="manualOpen" class="manual-open hidden">
+        <h2>게시글 주소 입력</h2>
+        <p>링크에 게시글 정보가 없으면 티커와 게시글 ID를 입력할 수 있습니다.</p>
+        <div class="manual-grid"><label>티커 또는 MyBoard<input id="tickerInput" placeholder="NVEC 또는 MyBoard"></label><label>게시글 ID<input id="postIdInput" placeholder="게시글 ID"></label><button id="openPostBtn" class="primary">게시글 열기</button></div>
+      </section>
+    </section>
+  </main>
+  <footer class="site-footer">Atlas Reader · Market Atlas 독립 게시글 뷰어</footer>
+</body>
+</html>

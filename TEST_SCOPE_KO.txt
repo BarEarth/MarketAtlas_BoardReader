@@ -1,0 +1,17 @@
+Atlas Reader v1.0.0 테스트 범위
+
+자동 확인:
+- app.js Node 문법 검사
+- Market Atlas 연동 JavaScript 문법 검사
+- Market Atlas Python 126개 단위 테스트
+- GitHub Pages 배포 workflow 파일 존재 확인
+- MyData 또는 게시글 데이터가 Reader 배포 폴더에 포함되지 않았는지 확인
+
+아직 실제 사용자 환경에서 해야 하는 확인:
+- Google OAuth Client ID 및 consent screen 설정
+- Google Drive API 권한 승인
+- 실제 MyData 폴더 선택
+- 실제 board.json / post.json / 이미지 / 첨부파일 / 댓글 조회
+- GitHub Pages 배포 완료 후 외부 링크 클릭
+
+현재 개발 환경에서는 사용자의 Google Drive 인증 정보에 접근할 수 없으므로 실제 Drive 조회를 성공했다고 주장하지 않습니다.
