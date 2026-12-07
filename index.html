@@ -7,15 +7,16 @@
   <meta name="referrer" content="no-referrer">
   <meta name="theme-color" content="#101820">
   <title>Atlas Reader</title>
-  <link rel="stylesheet" href="./styles.css">
-  <script src="./config.js"></script>
+  <link rel="stylesheet" href="./styles.css?v=1.2.1">
+  <script src="./config.js?v=1.2.1"></script>
   <script src="https://accounts.google.com/gsi/client" async defer></script>
-  <script src="./app.js" defer></script>
+  <script src="./app.js?v=1.2.1" defer></script>
 </head>
 <body>
   <header class="topbar">
     <a class="brand" href="./" aria-label="Atlas Reader 홈"><span class="brand-mark">A</span><span>ATLAS <b>READER</b></span></a>
     <div class="top-actions">
+      <button id="themeToggleBtn" class="ghost theme-toggle" type="button" aria-label="라이트 모드로 전환">☀️ 라이트 모드</button>
       <span id="authState" class="status">연결 전</span>
       <button id="signInBtn" class="primary">Google Drive 연결</button>
       <button id="signOutBtn" class="ghost hidden">연결 해제</button>
@@ -26,8 +27,14 @@
     <section id="setupPanel" class="panel setup-panel">
       <div class="eyebrow">PRIVATE DRIVE READER</div>
       <h1>Market Atlas 게시글을<br>독립적으로 열람합니다.</h1>
-      <p class="lede">Market Atlas의 START.bat 없이 브라우저에서 게시글을 엽니다. 원본 게시글과 사진은 Google Drive에 그대로 보관됩니다.</p>
-      <div class="notice"><strong>비공개 기본 설정</strong><br>게시글은 공개 웹사이트에 복사하지 않습니다. Google 로그인 후 선택한 MyData 폴더의 게시글을 읽습니다. OAuth 권한 자체는 계정이 접근할 수 있는 Drive 파일에 대한 읽기 전용 범위이므로, 승인 화면의 권한 설명을 확인하십시오. 이 뷰어는 파일을 수정하거나 삭제하지 않습니다.</div>
+      <p class="lede">Market Atlas의 START.bat 없이 브라우저에서 게시글을 엽니다. PC에서는 선택한 로컬 MyData를 먼저 읽고, 없거나 접근할 수 없으면 Google Drive를 사용합니다. 스마트폰은 Google Drive를 기본으로 사용합니다.</p>
+      <div class="notice"><strong>읽기 전용 · 로컬 우선 / Drive 대체</strong><br>PC에서는 사용자가 선택한 MyData 폴더와 하위 파일만 읽습니다. 로컬 폴더가 없거나 접근할 수 없으면 Google Drive를 사용합니다. 스마트폰은 Google Drive를 기본 경로로 사용합니다. 게시글과 이미지는 브라우저 IndexedDB에 캐시되며 원본 파일은 수정하거나 삭제하지 않습니다. Google Drive OAuth 권한은 선택 폴더에 한정되지 않는 Drive 읽기 전용 범위입니다.</div>
+      <div id="localFolderTools" class="config-box local-folder-tools">
+        <label>PC 로컬 MyData 연결 (우선 사용)</label>
+        <div class="inline-input"><button id="chooseLocalBtn" class="secondary" type="button">하드디스크에서 MyData 폴더 선택</button><button id="allowLocalBtn" class="secondary hidden" type="button">저장된 폴더 접근 허용</button></div>
+        <small id="localFolderStatus">D드라이브 등에서 MyData 폴더를 한 번 선택하십시오. 선택한 폴더와 하위 항목만 읽습니다.</small>
+      </div>
+      <div id="localState" class="message" aria-live="polite"></div>
       <div id="clientConfig" class="config-box">
         <label for="clientIdInput">Google OAuth 웹 클라이언트 ID</label>
         <div class="inline-input"><input id="clientIdInput" autocomplete="off" placeholder="xxxx.apps.googleusercontent.com"><button id="saveClientIdBtn" class="secondary">저장</button></div>
@@ -43,12 +50,17 @@
 
     <section id="readerPanel" class="reader-panel hidden">
       <div class="reader-toolbar">
-        <div><div class="eyebrow">READ ONLY · GOOGLE DRIVE</div><div id="sourceLabel" class="source-label">MyData 연결됨</div></div>
-        <button id="changeFolderBtn" class="ghost">저장 폴더 변경</button>
+        <div><div class="eyebrow">READ ONLY · LOCAL FIRST / GOOGLE DRIVE FALLBACK</div><div id="sourceLabel" class="source-label">MyData 연결됨</div></div>
+        <div class="reader-tools"><span id="cacheStatus" class="cache-status">캐시 확인 중</span><button id="clearCacheBtn" class="ghost" type="button">캐시 삭제</button><button id="changeLocalBtn" class="ghost hidden" type="button">로컬 폴더 변경</button><button id="changeFolderBtn" class="ghost hidden" type="button">Drive 폴더 변경</button></div>
       </div>
       <div id="loading" class="loading hidden"><span class="spinner"></span><span id="loadingText">게시글을 불러오는 중입니다.</span></div>
       <div id="errorPanel" class="error-panel hidden"></div>
+      <section id="categoryView" class="category-view hidden">
+        <div class="category-view-head"><div class="eyebrow">READ ONLY · CATEGORY</div><h1 id="categoryTitle">전체 게시글</h1><p id="categorySubtitle" class="source-label"></p></div>
+        <div id="categoryPosts" class="category-posts"></div>
+      </section>
       <article id="postView" class="post-view hidden">
+        <button id="backToCategoryBtn" class="ghost back-category hidden" type="button">← 카테고리로 돌아가기</button>
         <div id="postMeta" class="post-meta"></div>
         <h1 id="postTitle" class="post-title"></h1>
         <div id="postBody" class="post-body"></div>
