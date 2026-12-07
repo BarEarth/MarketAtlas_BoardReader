@@ -1,17 +1,25 @@
-Atlas Reader v1.0.0 테스트 범위
+Atlas Reader v1.2.0 테스트 범위
 
-자동 확인:
+정적/구조 검사 대상
 - app.js Node 문법 검사
-- Market Atlas 연동 JavaScript 문법 검사
-- Market Atlas Python 126개 단위 테스트
-- GitHub Pages 배포 workflow 파일 존재 확인
-- MyData 또는 게시글 데이터가 Reader 배포 폴더에 포함되지 않았는지 확인
+- index.html 필수 요소 ID 및 중복 ID 검사
+- CSS/HTML 기본 구조 검사
+- 기존 게시글 및 카테고리 URL 파라미터 유지 여부
+- File System Access API를 read 모드로만 사용하는지 확인
+- Google Drive OAuth scope가 drive.readonly인지 확인
+- IndexedDB settings/cache object store 및 cache-first 로직 확인
+- 캐시 TTL, 캐시 삭제 및 원본 fallback 코드 확인
+- GitHub Pages workflow 파일 존재 확인
+- 게시글/사진/댓글 데이터가 배포 패키지에 포함되지 않았는지 확인
 
-아직 실제 사용자 환경에서 해야 하는 확인:
+실제 사용자 환경에서 별도 확인할 항목
+- 데스크톱 Chrome/Edge에서 MyData 폴더 선택 및 재접근 권한 확인
+- 로컬 MyData에서 board.json / post.json / 이미지 읽기
+- 로컬 파일 누락 시 Google Drive fallback
 - Google OAuth Client ID 및 consent screen 설정
-- Google Drive API 권한 승인
-- 실제 MyData 폴더 선택
-- 실제 board.json / post.json / 이미지 / 첨부파일 / 댓글 조회
-- GitHub Pages 배포 완료 후 외부 링크 클릭
+- 실제 Google Drive MyData 선택 및 게시글 조회
+- 스마트폰에서 Google Drive 경로로 게시글/이미지 조회
+- IndexedDB 캐시 저장, 재방문, 5분 후 갱신 및 원본 오프라인 fallback
+- 브라우저별 저장 공간 보존/정리 동작
 
-현재 개발 환경에서는 사용자의 Google Drive 인증 정보에 접근할 수 없으므로 실제 Drive 조회를 성공했다고 주장하지 않습니다.
+실제 Google Drive 및 브라우저 환경 검증을 수행하지 않은 항목은 통과로 표시하지 않습니다.

@@ -1,0 +1,27 @@
+Market Atlas Board Reader v1.2.0 검증 기록
+
+정적 검증 결과
+- app.js: node --check 통과
+- index.html: ID 45개 확인, 중복 ID 없음
+- app.js에서 참조하는 DOM ID 45개 모두 HTML에 존재
+- File System Access API: showDirectoryPicker read 모드 확인
+- 로컬 권한 확인: queryPermission/requestPermission read 모드 확인
+- Google Drive OAuth 범위: drive.readonly 확인
+- IndexedDB settings/cache 저장소 확인
+- 게시글/카테고리 기존 URL 파라미터 유지 확인
+- cache-first 표시, 5분 TTL 재검증, cache clear 코드 확인
+- 로컬 MyData 우선, Drive 대체 경로 코드 확인
+- 스마트폰 user-agent에서 로컬 폴더 UI 숨김 코드 확인
+- Reader 테마 localStorage 저장 및 전환 코드 유지 확인
+
+미실행 / 사용자 환경 검증 필요
+- 실제 Windows D: 드라이브 폴더 선택 및 권한 유지
+- 실제 MyData의 board.json, post.json, 이미지 읽기
+- 로컬 파일 누락 시 Google Drive로 전환
+- Google OAuth 승인 및 자동 토큰 재연결
+- Android/iOS 스마트폰의 Google Drive 인증 및 게시글 표시
+- 실제 IndexedDB 용량/이미지 대량 캐시 및 브라우저 저장 공간 보존
+- GitHub Pages에 배포한 뒤 실제 URL로 최종 테스트
+
+주의
+이 검증은 코드/HTML 정적 검사입니다. 실제 Google 계정, 로컬 파일, 스마트폰과의 end-to-end 검증을 완료했다고 의미하지 않습니다.
