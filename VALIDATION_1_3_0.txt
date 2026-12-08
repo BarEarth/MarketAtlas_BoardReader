@@ -1,0 +1,22 @@
+Market Atlas Board v1.3.0 검증 기록
+
+수행한 검사
+- app.js: Node.js --check 문법 검사 통과
+- index.html: ID 72개 확인, 중복 ID 없음
+- app.js의 정적 DOM ID 참조 72개 확인, HTML에 없는 ID 참조 없음
+- Market Atlas Python 테스트: 126개 통과
+- GitHub Pages workflow 파일 및 필수 정적 자산 존재 확인
+- 기존 MyData 폴더와 게시글 파일을 수정하지 않고 Reader 코드/문서만 변경
+
+수행하지 못한 검사 / 배포 후 확인 필요
+- 실제 Google OAuth 승인 및 Drive 쓰기 권한 검증
+- 실제 MyData Google Drive 파일 생성/수정/백업 확인
+- PC File System Access API readwrite 저장 검증
+- 스마트폰 카메라/갤러리 업로드, HEIC 변환 검증
+- 실제 모바일 핀치 확대/축소 및 드래그 검증
+- 브라우저 자동화 E2E: 이 실행 환경의 Chromium이 localhost 및 file URL 접근을 관리자 정책으로 차단하여 수행하지 못함
+
+주의
+- Google Drive 쓰기는 drive.readonly가 아니라 별도 승인하는 drive 범위를 사용합니다. 이 범위는 선택한 MyData 폴더만이 아니라 계정의 Drive 전체 파일에 적용될 수 있습니다.
+- 저장 시 revision 충돌을 검사하고 post.json 및 board.json 백업을 생성합니다. 다만 여러 기기에서 거의 동시에 저장하는 경우 Google Drive API에 원자적 트랜잭션을 제공하지 않으므로, 백업 파일을 보존합니다.
+- 게시글 삭제, 댓글 수정/삭제, 카테고리 생성/이동은 포함하지 않았습니다.

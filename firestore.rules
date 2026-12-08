@@ -1,0 +1,22 @@
+rules_version = '2';
+service cloud.firestore {
+  match /databases/{database}/documents {
+    // Only a signed-in user can read/write their own minimal board-change metadata.
+    // Post text, comments, images, Drive file IDs and OAuth tokens are never stored here.
+    match /users/{userId}/boards/{boardKey} {
+      allow read: if request.auth != null && request.auth.uid == userId;
+      allow create, update: if request.auth != null
+        && request.auth.uid == userId
+        && request.resource.data.keys().hasOnly([
+          'ticker', 'revision', 'postId', 'operation', 'changeId',
+          'originTab', 'changedAt', 'clientChangedAt'
+        ])
+        && request.resource.data.ticker is string
+        && request.resource.data.revision is int
+        && request.resource.data.changeId is string
+        && request.resource.data.originTab is string
+        && request.resource.data.operation is string;
+      allow delete: if false;
+    }
+  }
+}

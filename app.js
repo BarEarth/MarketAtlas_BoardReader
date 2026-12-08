@@ -2,9 +2,12 @@
 (() => {
   const DRIVE_API = 'https://www.googleapis.com/drive/v3';
   const DRIVE_SCOPE = 'https://www.googleapis.com/auth/drive.readonly';
+  const DRIVE_WRITE_SCOPE = 'https://www.googleapis.com/auth/drive';
   const FOLDER_MIME = 'application/vnd.google-apps.folder';
   const $ = (id) => document.getElementById(id);
-  const state = { token: null, tokenClient: null, tokenExpiry: 0, clientId: '', myDataId: '', objectUrls: [], categoryContext: null, localHandle: null, source: '', dbPromise: null, cacheNamespace: '' };
+  function makeTabId() { return 'tab-' + Date.now().toString(36) + '-' + Math.random().toString(36).slice(2, 10); }
+  const state = { token: null, tokenClient: null, tokenExpiry: 0, clientId: '', myDataId: '', objectUrls: [], categoryContext: null, localHandle: null, source: '', dbPromise: null, cacheNamespace: '', driveWrite: false, localWrite: false, currentBoard: null, currentPost: null, editorPost: null, editorGallery: [], lightboxItems: [], lightboxIndex: 0, lightboxScale: 1, lightboxX: 0, lightboxY: 0, lightboxPointers: new Map(), firebaseApp: null, firebaseAuth: null, firestore: null, firebaseUser: null, syncUnsub: null, watchedBoardKey: '', tabId: sessionStorage.getItem('atlasBoard.tabId') || (crypto.randomUUID ? crypto.randomUUID() : makeTabId()), lastRemoteChangeId: '', flushingOutbox: false };
+  sessionStorage.setItem('atlasBoard.tabId', state.tabId);
   const CACHE_TTL_MS = 5 * 60 * 1000; // 캐시는 유지하고 5분마다 원본 변경 여부를 재확인합니다.
   const LOCAL_HANDLE_KEY = 'myDataDirectory';
   const localClientId = localStorage.getItem('atlasReader.googleClientId') || '';
@@ -18,11 +21,12 @@
     if (state.dbPromise) return state.dbPromise;
     state.dbPromise = new Promise((resolve, reject) => {
       if (!('indexedDB' in window)) { reject(new Error('이 브라우저는 IndexedDB를 지원하지 않습니다.')); return; }
-      const request = indexedDB.open('MarketAtlasBoardReader', 1);
+      const request = indexedDB.open('MarketAtlasBoardReader', 2);
       request.onupgradeneeded = () => {
         const db = request.result;
         if (!db.objectStoreNames.contains('settings')) db.createObjectStore('settings', { keyPath: 'key' });
         if (!db.objectStoreNames.contains('cache')) db.createObjectStore('cache', { keyPath: 'key' });
+        if (!db.objectStoreNames.contains('outbox')) db.createObjectStore('outbox', { keyPath: 'key' });
       };
       request.onsuccess = () => resolve(request.result);
       request.onerror = () => reject(request.error || new Error('브라우저 저장소를 열지 못했습니다.'));
@@ -45,6 +49,10 @@
       request.onerror = () => reject(request.error);
     });
   }
+  async function dbAll(storeName) {
+    const db = await openReaderDB();
+    return new Promise((resolve, reject) => { const request = db.transaction(storeName, 'readonly').objectStore(storeName).getAll(); request.onsuccess = () => resolve(request.result || []); request.onerror = () => reject(request.error); });
+  }
   async function dbDelete(storeName, key) {
     const db = await openReaderDB();
     return new Promise((resolve, reject) => {
@@ -62,7 +70,7 @@
   async function cacheGet(key) { try { return await dbGet('cache', key); } catch { return null; } }
   async function cachePut(key, value) {
     try { await dbPut('cache', { key, ...value, cachedAt: Date.now() }); await updateCacheStatus(); }
-    catch (error) { console.warn('Atlas Reader cache write failed:', error); }
+    catch (error) { console.warn('Atlas Board cache write failed:', error); }
   }
   async function updateCacheStatus() {
     const label = $('cacheStatus'); if (!label) return;
@@ -75,12 +83,195 @@
       label.textContent = `캐시 ${Number(count).toLocaleString('ko-KR')}개`;
     } catch { label.textContent = '캐시 사용 불가'; }
   }
+  function firebaseConfig() { return window.ATLAS_READER_CONFIG?.firebase || {}; }
+  function firebaseConfigured() {
+    const c = firebaseConfig();
+    return !!(c.apiKey && c.authDomain && c.projectId && c.appId && !String(c.apiKey).includes('PASTE_') && !String(c.projectId).includes('YOUR_PROJECT_ID') && !String(c.appId).includes('PASTE_'));
+  }
+  function setFirebaseStatus(text, error = false) {
+    const node = $('firebaseState'); if (!node) return;
+    node.textContent = text; node.classList.toggle('error', !!error);
+  }
+  async function updateSyncStatus() {
+    const node = $('syncStatus'); if (!node) return;
+    let pending = 0, conflicts = 0;
+    try { const rows = await dbAll('outbox'); pending = rows.filter(x => x.status !== 'conflict').length; conflicts = rows.filter(x => x.status === 'conflict').length; } catch {}
+    const parts = [];
+    parts.push(state.firebaseUser ? '실시간 알림 연결됨' : (firebaseConfigured() ? 'Firebase 연결 전' : 'Firebase 설정 필요'));
+    if (pending) parts.push(`Drive 저장 대기 ${pending}건`);
+    if (conflicts) parts.push(`충돌 확인 ${conflicts}건`);
+    node.textContent = parts.join(' · ');
+    node.title = 'Firebase는 변경 알림만 전달하며 게시글과 사진 원본은 Google Drive에 저장합니다.';
+  }
+  async function sha256Text(value) {
+    const bytes = new TextEncoder().encode(String(value));
+    const digest = await crypto.subtle.digest('SHA-256', bytes);
+    return [...new Uint8Array(digest)].map(v => v.toString(16).padStart(2, '0')).join('');
+  }
+  async function firebaseBoardRef(ticker) {
+    if (!state.firestore || !state.firebaseUser) return null;
+    const namespace = String(firebaseConfig().syncNamespace || 'MarketAtlas-MyData');
+    const boardKey = await sha256Text(`${namespace}|${String(ticker || '').toUpperCase()}`);
+    return state.firestore.collection('users').doc(state.firebaseUser.uid).collection('boards').doc(boardKey);
+  }
+  async function refreshCurrentFromDrive(ticker, expectedRevision = 0) {
+    if (state.editorPost) {
+      showSyncNotice('다른 기기에서 변경되었습니다. 현재 편집 중인 내용은 유지했습니다. 저장 전에 최신 내용을 다시 불러오십시오.');
+      return;
+    }
+    const localMode = state.currentBoard?.source === 'local' && !!state.localHandle;
+    if (localMode) {
+      let synced = false;
+      for (let attempt = 0; attempt < 8; attempt++) {
+        try {
+          const localBoard = await loadBoardDataFromLocal(ticker);
+          if (Number(localBoard.boardDoc.revision || 0) >= Number(expectedRevision || 0)) { synced = true; break; }
+        } catch (error) { console.warn('로컬 MyData 동기화 확인:', error); }
+        await new Promise(resolve => setTimeout(resolve, 1250));
+      }
+      if (!synced) {
+        showSyncNotice('다른 기기의 Drive 변경은 감지했지만 PC 로컬 MyData에는 아직 반영되지 않았습니다. 이 폴더가 Google Drive 동기화 폴더인지 확인하거나 Drive 연결을 사용하십시오.');
+        return;
+      }
+      await new Promise(resolve => setTimeout(resolve, 900));
+    } else if (!state.token || !state.myDataId) {
+      showSyncNotice('다른 기기에서 변경되었습니다. Google Drive를 다시 연결한 뒤 최신 내용을 불러오십시오.');
+      return;
+    }
+    const route = parseRoute();
+    if (String(route.ticker || '').toUpperCase() !== String(ticker || '').toUpperCase()) return;
+    try {
+      if (route.postId) await dbDelete('cache', cacheKeyPost(ticker, route.postId));
+      await dbDelete('cache', cacheKeyBoard(ticker));
+      if (route.postId) await openPost(ticker, route.postId, { fromCategory: route.fromCategory, keepCategory: true });
+      else if (route.categoryId) await openCategory(ticker, route.categoryId);
+      $('syncNotice').classList.add('hidden');
+      setMessage('다른 기기의 변경 사항을 Google Drive에서 다시 불러왔습니다.');
+    } catch (error) { showSyncNotice(`변경 감지 후 새로고침에 실패했습니다: ${error.message || error}`); }
+  }
+  function showSyncNotice(message) {
+    const box = $('syncNotice'); if (!box) return;
+    $('syncNoticeText').textContent = message; box.classList.remove('hidden');
+  }
+  async function watchFirebaseBoard(ticker) {
+    if (state.syncUnsub) { state.syncUnsub(); state.syncUnsub = null; state.watchedBoardKey = ''; }
+    if (!state.firestore || !state.firebaseUser) { updateSyncStatus(); return; }
+    try {
+      const ref = await firebaseBoardRef(ticker); if (!ref) return;
+      state.watchedBoardKey = ref.path;
+      state.syncUnsub = ref.onSnapshot(snapshot => {
+        if (!snapshot.exists) return;
+        const data = snapshot.data() || {};
+        if (!data.changeId || data.originTab === state.tabId || data.changeId === state.lastRemoteChangeId) return;
+        state.lastRemoteChangeId = data.changeId;
+        const currentRevision = Number(state.currentBoard?.boardDoc?.revision || 0);
+        if (Number(data.revision || 0) <= currentRevision) return;
+        showSyncNotice(`다른 기기에서 ${data.ticker || ticker} 게시판이 변경되었습니다. 최신 내용을 불러오는 중입니다.`);
+        refreshCurrentFromDrive(ticker, Number(data.revision || 0));
+      }, error => { console.warn('Firebase 실시간 구독 오류:', error); setFirebaseStatus('Firebase 구독 오류', true); });
+    } catch (error) { console.warn('Firebase 게시판 구독을 시작하지 못했습니다:', error); }
+    updateSyncStatus();
+  }
+  async function publishFirebaseChange(ticker, revision, postId, operation = 'post-updated') {
+    try {
+      const ref = await firebaseBoardRef(ticker); if (!ref) return;
+      const changeId = makeId() + makeId();
+      await ref.set({ ticker: String(ticker || '').toUpperCase(), revision: Number(revision || 0), postId: String(postId || ''), operation, changeId, originTab: state.tabId, changedAt: firebase.firestore.FieldValue.serverTimestamp(), clientChangedAt: Date.now() }, { merge: true });
+    } catch (error) { console.warn('Drive 저장 후 Firebase 변경 알림 전송 실패:', error); }
+  }
+  async function initializeFirebaseSync() {
+    if (!firebaseConfigured() || !window.firebase?.initializeApp) {
+      setFirebaseStatus('Firebase 미설정');
+      if ($('firebaseSignInBtn')) { $('firebaseSignInBtn').disabled = true; $('firebaseSignInBtn').textContent = 'Firebase 설정 필요'; }
+      await updateSyncStatus(); return;
+    }
+    $('firebaseSignInBtn').disabled = false; $('firebaseSignInBtn').textContent = 'Firebase 동기화 연결';
+    try {
+      const config = firebaseConfig();
+      state.firebaseApp = firebase.apps.length ? firebase.app() : firebase.initializeApp(config);
+      state.firebaseAuth = firebase.auth(); state.firestore = firebase.firestore();
+      try { await state.firestore.enablePersistence({ synchronizeTabs: true }); }
+      catch (error) { if (!['failed-precondition', 'unimplemented'].includes(error.code)) console.warn('Firestore 오프라인 캐시 활성화:', error); }
+      state.firebaseAuth.onAuthStateChanged(async user => {
+        state.firebaseUser = user || null;
+        if (user) {
+          setFirebaseStatus(`Firebase 연결됨 · ${user.email || 'Google 계정'}`);
+          $('firebaseSignInBtn').classList.add('hidden'); $('firebaseSignOutBtn').classList.remove('hidden');
+          if (state.currentBoard?.ticker) await watchFirebaseBoard(state.currentBoard.ticker);
+        } else {
+          if (state.syncUnsub) state.syncUnsub(); state.syncUnsub = null; state.watchedBoardKey = '';
+          setFirebaseStatus('Firebase 연결 전'); $('firebaseSignInBtn').classList.remove('hidden'); $('firebaseSignOutBtn').classList.add('hidden');
+        }
+        await updateSyncStatus();
+      });
+      try { await state.firebaseAuth.getRedirectResult(); } catch (error) { console.warn('Firebase 로그인 리디렉션 결과:', error); }
+    } catch (error) { console.error('Firebase 초기화 실패:', error); setFirebaseStatus('Firebase 초기화 실패', true); }
+  }
+  async function signInFirebase() {
+    if (!state.firebaseAuth) { setMessage('Firebase 설정값을 먼저 config.js에 입력하십시오.', true); return; }
+    const provider = new firebase.auth.GoogleAuthProvider(); provider.setCustomParameters({ prompt: 'select_account' });
+    try {
+      if (/Android|iPhone|iPad|iPod/i.test(navigator.userAgent)) await state.firebaseAuth.signInWithRedirect(provider);
+      else await state.firebaseAuth.signInWithPopup(provider);
+    } catch (error) {
+      if (error.code === 'auth/popup-blocked' || error.code === 'auth/popup-closed-by-user') {
+        try { await state.firebaseAuth.signInWithRedirect(provider); return; } catch (redirectError) { error = redirectError; }
+      }
+      setMessage(`Firebase 로그인 실패: ${error.message || error}`, true);
+    }
+  }
+  async function signOutFirebase() {
+    try { await state.firebaseAuth?.signOut(); setMessage('Firebase 실시간 동기화 연결을 해제했습니다. Google Drive 원본은 그대로 유지됩니다.'); }
+    catch (error) { setMessage(error.message || String(error), true); }
+  }
+  async function enqueueDrivePost(ticker, post, expectedRevision, kind = 'post-updated') {
+    const payloadSize = JSON.stringify(post).length;
+    if (payloadSize > 38 * 1024 * 1024) throw new Error('오프라인 임시 저장 용량이 너무 큽니다. 사진 수를 줄이거나 Wi-Fi 연결 후 저장하십시오.');
+    const key = `outbox:${makeId()}${makeId()}`;
+    await dbPut('outbox', { key, ticker, post, expectedRevision: Number(expectedRevision || 0), kind, status: 'pending', createdAt: Date.now() });
+    await updateSyncStatus();
+    return key;
+  }
+  async function flushDriveOutbox() {
+    if (state.flushingOutbox || !navigator.onLine || !state.token || !state.driveWrite || !state.myDataId) return;
+    state.flushingOutbox = true;
+    const changedTickers = new Set();
+    try {
+      const rows = (await dbAll('outbox')).filter(item => item.status !== 'conflict').sort((a,b) => a.createdAt - b.createdAt);
+      for (const item of rows) {
+        if (!navigator.onLine) break;
+        try {
+          const result = await savePostToDrive({ ticker: item.ticker }, item.post, item.expectedRevision, item.kind);
+          await dbDelete('outbox', item.key); await dbClear('cache'); changedTickers.add(item.ticker);
+          setMessage(`${item.ticker} 게시글의 오프라인 변경 사항을 Google Drive에 동기화했습니다. (revision ${result.revision})`);
+        } catch (error) {
+          const conflict = /revision|다른 기기|먼저 변경|충돌/.test(error.message || '');
+          if (conflict) await dbPut('outbox', { ...item, status: 'conflict', lastError: error.message });
+          else if (/401|403|인증|권한/.test(error.message || '')) { state.driveWrite = false; setWriteStatus(); }
+          console.warn('오프라인 저장 대기열 전송 중단:', error);
+          setMessage(conflict ? `오프라인 변경 사항 ${item.ticker}에 충돌이 발생했습니다. 원본을 덮어쓰지 않았습니다. 최신 게시글을 확인한 뒤 수동으로 다시 편집하십시오.` : `Drive 동기화 대기 중: ${error.message || error}`, true);
+          break;
+        }
+      }
+    } finally {
+      state.flushingOutbox = false; await updateSyncStatus();
+      const route = parseRoute();
+      if (!state.editorPost && [...changedTickers].some(t => String(t).toUpperCase() === String(route.ticker || '').toUpperCase()) && state.token) await refreshCurrentFromDrive(route.ticker);
+    }
+  }
+  async function exportConflictQueue() {
+    const conflicts = (await dbAll('outbox')).filter(item => item.status === 'conflict');
+    if (!conflicts.length) { setMessage('내보낼 충돌 항목이 없습니다.'); return; }
+    const blob = new Blob([JSON.stringify({ exportedAt: new Date().toISOString(), items: conflicts }, null, 2)], { type: 'application/json' });
+    const url = URL.createObjectURL(blob); const a = document.createElement('a'); a.href = url; a.download = `AtlasBoard_Conflict_Queue_${Date.now()}.json`; document.body.append(a); a.click(); a.remove(); URL.revokeObjectURL(url);
+    setMessage(`충돌 항목 ${conflicts.length}건을 JSON 파일로 내보냈습니다. 백업 파일을 확인한 뒤 필요하면 충돌 대기열을 정리하십시오.`);
+  }
   function cacheFresh(entry) { return !!entry && Date.now() - Number(entry.cachedAt || 0) < CACHE_TTL_MS; }
   function activeCacheNamespace() { return state.localHandle ? (state.cacheNamespace || 'local:legacy') : (state.myDataId ? `drive:${state.myDataId}` : 'default'); }
   function cacheKeyPost(ticker, postId) { return `post:${activeCacheNamespace()}:${String(ticker).toUpperCase()}:${postId}`; }
   function cacheKeyBoard(ticker) { return `board:${activeCacheNamespace()}:${String(ticker).toUpperCase()}`; }
   async function saveLocalHandle(handle) {
-    state.localHandle = handle; $('changeLocalBtn').classList.remove('hidden'); $('authState').textContent = '로컬 연결';
+    state.localHandle = handle; state.source = 'local'; state.localWrite = false; $('changeLocalBtn').classList.remove('hidden'); $('authState').textContent = '로컬 연결'; setWriteStatus();
     state.cacheNamespace = 'local:' + (crypto.randomUUID ? crypto.randomUUID() : `${Date.now()}-${Math.random().toString(16).slice(2)}`);
     await dbPut('settings', { key: LOCAL_HANDLE_KEY, handle, cacheNamespace: state.cacheNamespace });
     $('localFolderStatus').textContent = `로컬 MyData 연결됨 · ${handle.name}`; $('sourceLabel').textContent = `로컬 MyData · ${handle.name}`;
@@ -219,7 +410,7 @@
     return folders;
   }
   async function selectMyDataFolder(folder) {
-    state.myDataId = folder.id; state.cacheNamespace = `drive:${folder.id}`;
+    state.myDataId = folder.id; state.source = 'drive'; state.cacheNamespace = `drive:${folder.id}`; setWriteStatus();
     localStorage.setItem('atlasReader.myDataFolderId', folder.id);
     $('selectedFolder').textContent = `연결된 MyData: ${folder.name} · ID ${folder.id}`;
     $('folderChoices').replaceChildren();
@@ -261,11 +452,11 @@
         if (response.error) { setMessage(`Google 인증 실패: ${response.error}`, true); return; }
         state.token = response.access_token;
         state.tokenExpiry = Date.now() + Number(response.expires_in || 3600) * 1000;
-        $('authState').textContent = 'Drive 연결됨';
+        $('authState').textContent = 'Drive 연결됨'; setWriteStatus();
         $('signInBtn').classList.add('hidden'); $('signOutBtn').classList.remove('hidden'); $('changeFolderBtn').classList.remove('hidden');
         $('folderPanel').classList.remove('hidden'); $('clientConfig').classList.add('hidden');
         $('setupPanel').classList.remove('hidden'); $('readerPanel').classList.remove('hidden');
-        setMessage('Google Drive에 읽기 전용으로 연결되었습니다.');
+        setMessage('Google Drive 읽기 연결이 완료되었습니다. 저장하려면 편집 권한을 별도로 허용하십시오.');
         if (state.myDataId) {
           try {
             const meta = await driveRequest(`/files/${encodeURIComponent(state.myDataId)}`, { fields: 'id,name,mimeType' });
@@ -292,7 +483,7 @@
   }
   function signOut() {
     if (state.token && window.google?.accounts?.oauth2?.revoke) google.accounts.oauth2.revoke(state.token, () => {});
-    state.token = null; state.tokenClient = null; releaseObjectUrls();
+    state.token = null; state.tokenClient = null; state.driveWrite = false; if (state.localHandle) state.source = 'local'; else state.source = ''; releaseObjectUrls(); setWriteStatus();
     $('authState').textContent = state.localHandle ? '로컬 우선' : '연결 전'; $('signInBtn').classList.remove('hidden'); $('signOutBtn').classList.add('hidden'); $('changeFolderBtn').classList.add('hidden');
     $('clientConfig').classList.remove('hidden'); $('folderPanel').classList.add('hidden');
     $('setupPanel').classList.remove('hidden'); $('categoryView').classList.add('hidden'); setMessage('Google Drive 연결이 해제되었습니다. 로컬 MyData 연결과 캐시는 유지됩니다.');
@@ -449,12 +640,15 @@
   function renderPost(post, boardDoc, boardFolderName, imageUrls) {
     $('postView').classList.remove('hidden'); $('categoryView').classList.add('hidden'); $('loading').classList.add('hidden'); $('errorPanel').classList.add('hidden'); $('manualOpen').classList.add('hidden');
     $('backToCategoryBtn').classList.toggle('hidden', !state.categoryContext);
-    document.title = `${post.title || '게시글'} · Atlas Reader`;
+    document.title = `${post.title || '게시글'} · Atlas Board`;
     $('postMeta').replaceChildren();
     const ticker = document.createElement('span'); ticker.className = 'pill'; ticker.textContent = boardFolderName; $('postMeta').append(ticker);
     const cat = document.createElement('span'); cat.textContent = categoryPath(boardDoc.state || {}, post.cat); $('postMeta').append(cat);
     const created = document.createElement('span'); created.textContent = dateLabel(post.created); $('postMeta').append(created);
     $('postTitle').textContent = post.title || '제목 없음';
+    const actions = $('postActions'); actions.replaceChildren();
+    const edit = document.createElement('button'); edit.type = 'button'; edit.className = 'secondary'; edit.textContent = '게시글 수정'; edit.onclick = () => { if (state.currentPost) openEditor(state.currentPost.postId, state.currentPost.ticker, boardDoc, boardFolderName, state.source); }; actions.append(edit);
+    const create = document.createElement('button'); create.type = 'button'; create.className = 'primary'; create.textContent = '새 게시글'; create.onclick = () => { if (state.currentPost) state.categoryContext = { ticker: state.currentPost.ticker, categoryId: post.cat }; openEditor(null, state.currentPost?.ticker || '', boardDoc, boardFolderName, state.source); }; actions.append(create);
     const body = $('postBody'); body.replaceChildren();
     let inlineRefs = new Set();
     if (post.rich) {
@@ -483,7 +677,9 @@
       const text = document.createElement('div'); text.textContent = comment.text || ''; row.append(text);
       const date = document.createElement('small'); date.textContent = dateLabel(comment.created || comment.updated); row.append(date); comments.append(row);
     }
-    $('commentsSection').classList.toggle('hidden', !commentList.length);
+    $('commentsSection').classList.remove('hidden');
+    $('commentInput').value = '';
+    $('addCommentBtn').onclick = () => addComment();
   }
   function setReaderRoute(params, replace = false) {
     const query = new URLSearchParams(params);
@@ -518,6 +714,30 @@
     return plain.replace(/\s+/g, ' ').trim().slice(0, 240);
   }
 
+  async function loadIndexedPosts(loaded) {
+    const result = [];
+    if (!Array.isArray(loaded.boardDoc.post_index)) return loaded.boardDoc.state?.posts || [];
+    for (const entry of (loaded.boardDoc.post_index || [])) {
+      try {
+        const parts = safePostPath(entry.path);
+        let post;
+        if (loaded.source === 'local') {
+          let directory = loaded.boardFolderHandle;
+          for (const part of parts.slice(0, -1)) directory = await directory.getDirectoryHandle(part);
+          const file = await directory.getFileHandle(parts.at(-1));
+          post = JSON.parse(await (await file.getFile()).text());
+        } else {
+          let folderId = loaded.boardFolderId;
+          for (const part of parts.slice(0, -1)) folderId = (await uniqueChild(folderId, part, FOLDER_MIME)).id;
+          const file = await uniqueChild(folderId, parts.at(-1));
+          post = JSON.parse(await fileText(file.id));
+        }
+        if (post?.id === entry.id) result.push(post);
+      } catch (error) { console.warn('게시글 목록 항목을 읽지 못했습니다:', entry.id, error); }
+    }
+    return result;
+  }
+
   function renderCategory(ticker, categoryId, boardDoc, boardFolderName, sourceLabel = '브라우저 캐시') {
     const data = boardDoc.state || {};
     const categories = data.categories || [];
@@ -526,7 +746,8 @@
     const ids = categoryId === 'root' ? null : categoryDescendants(data, categoryId);
     const posts = orderedCategoryPosts((data.posts || []).filter(post => !ids || ids.has(post.cat)), data);
     $('categoryTitle').textContent = category ? categoryPath(data, category.id) : '전체 게시글';
-    $('categorySubtitle').textContent = `${boardFolderName} · ${posts.length.toLocaleString('ko-KR')}개 게시글 · 읽기 전용`;
+    $('categorySubtitle').textContent = `${boardFolderName} · ${posts.length.toLocaleString('ko-KR')}개 게시글`;
+    const newButton = $('newPostBtn'); if (newButton) newButton.onclick = () => openEditor(null, ticker, boardDoc, boardFolderName, state.currentBoard?.source || state.source);
     const host = $('categoryPosts'); host.replaceChildren();
     if (!posts.length) { const empty = document.createElement('div'); empty.className = 'empty-state'; empty.textContent = '이 카테고리에 게시글이 없습니다.'; host.append(empty); }
     for (const post of posts) {
@@ -539,23 +760,30 @@
       card.append(open); host.append(card);
     }
     $('categoryView').classList.remove('hidden'); $('postView').classList.add('hidden'); $('loading').classList.add('hidden'); $('errorPanel').classList.add('hidden'); $('manualOpen').classList.add('hidden');
-    document.title = `${category ? category.name : '전체 게시글'} · Atlas Reader`;
-    $('sourceLabel').textContent = `${sourceLabel} · ${boardFolderName} · 읽기 전용`;
+    document.title = `${category ? category.name : '전체 게시글'} · Atlas Board`;
+    $('sourceLabel').textContent = `${sourceLabel} · ${boardFolderName} · Atlas Board`;
   }
   async function openCategory(ticker, categoryId, updateHistory = false) {
     const key = cacheKeyBoard(ticker); const cached = await cacheGet(key);
-    if (cached?.boardDoc) {
+    if (cached?.boardDoc && Array.isArray(cached.posts)) {
       state.categoryContext = { ticker, categoryId };
-      renderCategory(ticker, categoryId, cached.boardDoc, cached.boardFolderName, '브라우저 캐시');
+      const displayDoc = { ...cached.boardDoc, state: { ...(cached.boardDoc.state || {}), posts: cached.posts } };
+      state.currentBoard = { ticker, boardDoc: cached.boardDoc, boardFolderName: cached.boardFolderName, source: cached.source || 'cache' };
+      watchFirebaseBoard(ticker);
+      renderCategory(ticker, categoryId, displayDoc, cached.boardFolderName, '브라우저 캐시');
       activateReader();
-      if (cacheFresh(cached)) { state.source = 'cache'; return; }
+      if (cacheFresh(cached)) { state.source = cached.source || 'cache'; setWriteStatus(); return; }
     } else showLoading('카테고리 게시글 목록을 불러오는 중입니다.');
     try {
       const loaded = await loadBoardData(ticker);
-      await cachePut(key, { boardDoc: loaded.boardDoc, boardFolderName: loaded.boardFolderName, source: loaded.source });
-      state.categoryContext = { ticker, categoryId }; state.source = loaded.source;
+      const posts = await loadIndexedPosts(loaded);
+      await cachePut(key, { boardDoc: loaded.boardDoc, boardFolderName: loaded.boardFolderName, source: loaded.source, posts });
+      state.currentBoard = { ...loaded, ticker };
+      watchFirebaseBoard(ticker);
+      state.categoryContext = { ticker, categoryId }; state.source = loaded.source; setWriteStatus();
       if (updateHistory) setReaderRoute({ ticker, category: categoryId });
-      renderCategory(ticker, categoryId, loaded.boardDoc, loaded.boardFolderName, loaded.source === 'local' ? '로컬 MyData' : 'Google Drive');
+      const displayDoc = { ...loaded.boardDoc, state: { ...(loaded.boardDoc.state || {}), posts } };
+      renderCategory(ticker, categoryId, displayDoc, loaded.boardFolderName, loaded.source === 'local' ? '로컬 MyData' : 'Google Drive');
       activateReader();
     } catch (error) {
       if (cached?.boardDoc) { $('sourceLabel').textContent = '브라우저 캐시 · 원본 확인 실패'; return; }
@@ -569,25 +797,374 @@
     const key = cacheKeyPost(ticker, postId); const cached = await cacheGet(key);
     if (cached?.post && cached?.boardDoc) {
       releaseObjectUrls();
+      state.currentPost = { ticker, postId };
+      state.currentBoard = { ticker, boardDoc: cached.boardDoc, boardFolderName: cached.boardFolderName, source: cached.source || 'cache' };
+      watchFirebaseBoard(ticker);
+      state.source = cached.source || 'cache'; setWriteStatus();
       renderPost(cached.post, cached.boardDoc, cached.boardFolderName, imageBlobsToUrls(cached.images || []));
       $('sourceLabel').textContent = '브라우저 캐시 · 저장된 게시글';
       activateReader();
-      if (cacheFresh(cached)) { state.source = 'cache'; return; }
+      if (cacheFresh(cached)) { state.source = cached.source || 'cache'; setWriteStatus(); return; }
     } else { releaseObjectUrls(); showLoading(`${ticker} 게시글을 불러오는 중입니다.`); }
     try {
       const loaded = await loadPostData(ticker, postId);
+      state.currentBoard = { ...loaded, ticker };
+      watchFirebaseBoard(ticker);
+      state.currentPost = { ticker, postId };
       const images = await loadImageBlobs(loaded.post, loaded);
       await cachePut(key, { post: loaded.post, boardDoc: loaded.boardDoc, boardFolderName: loaded.boardFolderName, images, source: loaded.source });
       releaseObjectUrls();
       renderPost(loaded.post, loaded.boardDoc, loaded.boardFolderName, imageBlobsToUrls(images));
-      $('sourceLabel').textContent = `${loaded.source === 'local' ? '로컬 MyData' : 'Google Drive'} · ${loaded.boardFolderName} · 읽기 전용`;
-      state.source = loaded.source; activateReader();
+      $('sourceLabel').textContent = `${loaded.source === 'local' ? '로컬 MyData' : 'Google Drive'} · ${loaded.boardFolderName} · Atlas Board`;
+      state.source = loaded.source; setWriteStatus(); activateReader();
     } catch (error) {
       if (cached?.post) { $('sourceLabel').textContent = '브라우저 캐시 · 원본 확인 실패'; return; }
       showConnectionOptions(`${error.message || String(error)}
 로컬 MyData 권한을 허용하거나 Google Drive에 연결하십시오.`);
     }
   }
+  function makeId() { return (crypto.randomUUID ? crypto.randomUUID().replace(/-/g, '') : Math.random().toString(36).slice(2) + Date.now().toString(36)).slice(0, 14); }
+  function setWriteStatus() {
+    const button = $('enableWriteBtn');
+    if (!state.localHandle && !state.token) { button.classList.add('hidden'); return; }
+    const useLocal = !!state.localHandle && state.source !== 'drive';
+    const allowed = useLocal ? state.localWrite : state.driveWrite;
+    button.textContent = allowed ? (useLocal ? '로컬 편집 권한 허용됨' : 'Drive 편집 권한 허용됨') : '편집 권한 허용';
+    button.classList.remove('hidden'); button.disabled = !!allowed;
+  }
+  async function enableWriteAccess() {
+    if (state.localHandle && state.source !== 'drive') {
+      try {
+        let permission = await state.localHandle.queryPermission({ mode: 'readwrite' });
+        if (permission !== 'granted') permission = await state.localHandle.requestPermission({ mode: 'readwrite' });
+        if (permission !== 'granted') throw new Error('로컬 MyData 쓰기 권한이 허용되지 않았습니다.');
+        state.localWrite = true; setWriteStatus(); setMessage('로컬 MyData 편집 권한이 허용되었습니다. 저장 시 기존 파일의 백업을 먼저 만듭니다.');
+      } catch (error) { setMessage(error.message || String(error), true); }
+      return;
+    }
+    if (!state.clientId || !window.google?.accounts?.oauth2) { setMessage('먼저 Google Drive에 연결하고 OAuth 클라이언트 ID를 설정하십시오.', true); return; }
+    try {
+      const client = google.accounts.oauth2.initTokenClient({
+        client_id: state.clientId, scope: DRIVE_WRITE_SCOPE,
+        callback: response => {
+          if (response.error) { setMessage(`Google 편집 권한 승인 실패: ${response.error}`, true); return; }
+          state.token = response.access_token; state.tokenExpiry = Date.now() + Number(response.expires_in || 3600) * 1000;
+          state.driveWrite = true; $('authState').textContent = 'Drive 편집 연결됨'; setWriteStatus();
+          setMessage('Google Drive 편집 권한이 승인되었습니다. 기존 MyData 게시글 저장을 사용할 수 있습니다.');
+          flushDriveOutbox();
+        }
+      });
+      client.requestAccessToken({ prompt: 'consent' });
+    } catch (error) { setMessage(error.message || String(error), true); }
+  }
+  function dataUrlToBlob(dataUrl) {
+    const match = /^data:(image\/[A-Za-z0-9.+-]+);base64,([A-Za-z0-9+/=]+)$/.exec(String(dataUrl || ''));
+    if (!match) throw new Error('이미지 데이터 형식이 올바르지 않습니다.');
+    const raw = atob(match[2]); const bytes = new Uint8Array(raw.length);
+    for (let i = 0; i < raw.length; i++) bytes[i] = raw.charCodeAt(i);
+    return new Blob([bytes], { type: match[1] });
+  }
+  function blobToDataUrl(blob) {
+    return new Promise((resolve, reject) => { const reader = new FileReader(); reader.onload = () => resolve(reader.result); reader.onerror = () => reject(reader.error); reader.readAsDataURL(blob); });
+  }
+  async function sha256Hex(blob) {
+    const digest = await crypto.subtle.digest('SHA-256', await blob.arrayBuffer());
+    return [...new Uint8Array(digest)].map(v => v.toString(16).padStart(2, '0')).join('');
+  }
+  function imageExtension(blob) {
+    const type = String(blob.type || '').toLowerCase();
+    return ({ 'image/jpeg':'jpg', 'image/png':'png', 'image/gif':'gif', 'image/webp':'webp', 'image/bmp':'bmp', 'image/tiff':'tiff', 'image/avif':'avif' })[type] || 'png';
+  }
+  function folderSafeTitle(title, id) {
+    let base = String(title || '제목 없음').normalize('NFC').replace(/[<>:"/\\|?*\x00-\x1f]/g, '_').replace(/\s+/g, ' ').trim().replace(/[ .]+$/g, '').slice(0, 9) || '제목없음';
+    if (/^(CON|PRN|AUX|NUL|COM[1-9]|LPT[1-9])(?:\.|$)/i.test(base)) base = '_' + base.slice(0, 8);
+    return `Text_${base}~${String(id).slice(0, 5)}`;
+  }
+  function categoryPathFor(boardDoc, categoryId) {
+    const entry = (boardDoc.category_index || []).find(item => item.id === categoryId);
+    if (!entry || !entry.path || !entry.path.startsWith('category/')) throw new Error('선택한 카테고리의 실제 저장 경로를 찾을 수 없습니다. Atlas에서 카테고리를 확인하십시오.');
+    return entry.path;
+  }
+  function editorSetGallery(items) {
+    state.editorGallery = items || []; const host = $('editorGallery'); host.replaceChildren();
+    state.editorGallery.forEach((data, index) => {
+      const card = document.createElement('div'); card.className = 'editor-gallery-item';
+      const img = document.createElement('img'); img.src = data; img.alt = `첨부 사진 ${index + 1}`;
+      const remove = document.createElement('button'); remove.type = 'button'; remove.textContent = '삭제'; remove.onclick = () => editorSetGallery(state.editorGallery.filter((_, i) => i !== index));
+      card.append(img, remove); host.append(card);
+    });
+  }
+  async function openEditor(postId, ticker, boardDoc, boardFolderName, source = state.source) {
+    try {
+      if (!(state.localWrite || state.driveWrite)) { setMessage('게시글을 작성하거나 수정하려면 먼저 상단의 편집 권한 허용을 누르십시오.', true); return; }
+      let post, gallery = [];
+      if (postId) {
+        const loaded = await loadPostData(ticker, postId); boardDoc = loaded.boardDoc; boardFolderName = loaded.boardFolderName; source = loaded.source; post = structuredClone(loaded.post);
+        const blobs = await loadImageBlobs(loaded.post, loaded);
+        if (blobs.some(blob => !(blob instanceof Blob) && !(typeof blob === 'string' && blob.startsWith('data:image/')))) throw new Error('기존 사진 원본을 모두 읽지 못했습니다. 사진을 보존하기 위해 편집 화면을 열지 않았습니다.');
+        const urls = imageBlobsToUrls(blobs);
+        const body = $('editorBody'); body.innerHTML = sanitizeRich(post.rich ? post.text : `<div>${String(post.text || '').replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/g,'&gt;').replace(/\n/g,'<br>')}</div>`);
+        const inline = new Set([...body.querySelectorAll('img[data-image-ref]')].map(img => Number(img.dataset.imageRef)));
+        hydrateRichImages(body, urls);
+        gallery = urls.filter((url, i) => url && !inline.has(i)).map(async url => await blobToDataUrl(await (await fetch(url)).blob()));
+        gallery = await Promise.all(gallery);
+        $('editorHeading').textContent = '게시글 수정';
+      } else {
+        const freshBoard = await loadBoardData(ticker); boardDoc = freshBoard.boardDoc; boardFolderName = freshBoard.boardFolderName; source = freshBoard.source;
+        const categories = boardDoc?.state?.categories || [];
+        const selected = state.categoryContext?.categoryId;
+        const category = selected && categories.some(item => item.id === selected) ? selected : (categories.find(item => !item.parent)?.id || categories[0]?.id || '');
+        post = { id: makeId(), created: Date.now(), comments: [], title: '', text: '', rich: true, bodyWidth: 1000, cat: category, emoji: '📝', images: [], attachments: [] };
+        $('editorBody').innerHTML = ''; $('editorHeading').textContent = '새 게시글 작성';
+      }
+      if (source === 'local' && !state.localWrite) throw new Error('로컬 MyData에서 편집하려면 먼저 로컬 readwrite 권한을 허용하십시오.');
+      if (source === 'drive' && !state.driveWrite) throw new Error('Google Drive에서 편집하려면 먼저 Drive 편집 권한을 허용하십시오.');
+      state.editorPost = { post, ticker, boardDoc, boardFolderName, source };
+      $('editorTitle').value = post.title || '';
+      const select = $('editorCategory'); select.replaceChildren();
+      for (const cat of (boardDoc?.state?.categories || [])) {
+        const option = document.createElement('option'); option.value = cat.id; option.textContent = categoryPath(boardDoc.state, cat.id); select.append(option);
+      }
+      if (post.cat) select.value = post.cat;
+      editorSetGallery(gallery);
+      $('editorStatus').textContent = state.localWrite ? '로컬 MyData에 저장합니다.' : 'Google Drive에 저장합니다.';
+      $('editorDialog').showModal();
+    } catch (error) { setMessage(error.message || String(error), true); }
+  }
+  async function editorImagesToPost() {
+    const clone = $('editorBody').cloneNode(true); const images = [];
+    for (const img of [...clone.querySelectorAll('img')]) {
+      let blob;
+      const src = img.getAttribute('src') || '';
+      if (src.startsWith('data:image/')) blob = dataUrlToBlob(src);
+      else if (src.startsWith('blob:')) blob = await (await fetch(src)).blob();
+      else { img.remove(); continue; }
+      const data = await blobToDataUrl(blob); const index = images.push(data) - 1;
+      img.removeAttribute('src'); img.setAttribute('data-image-ref', String(index)); img.removeAttribute('style');
+    }
+    for (const data of state.editorGallery) images.push(data);
+    return { html: sanitizeRich(clone.innerHTML), images };
+  }
+  async function addEditorFiles(files) {
+    const body = $('editorBody'); body.focus();
+    for (const file of files) {
+      if (!file.type.startsWith('image/')) continue;
+      if (file.size > 15 * 1024 * 1024) { $('editorStatus').textContent = `${file.name}: 사진 한 장은 15MB 이하만 첨부할 수 있습니다.`; continue; }
+      let imageBlob = file;
+      const supported = ['image/jpeg','image/png','image/gif','image/webp','image/bmp','image/tiff','image/avif'];
+      if (!supported.includes(String(file.type).toLowerCase())) {
+        try { const bitmap = await createImageBitmap(file); const canvas = document.createElement('canvas'); canvas.width = bitmap.width; canvas.height = bitmap.height; canvas.getContext('2d').drawImage(bitmap,0,0); imageBlob = await new Promise(resolve => canvas.toBlob(resolve,'image/jpeg',0.92)); bitmap.close?.(); if (!imageBlob) throw new Error('변환 실패'); }
+        catch { $('editorStatus').textContent = `${file.name}: 이 브라우저에서 읽을 수 없는 사진 형식입니다. JPG 또는 PNG로 변환해 첨부하십시오.`; continue; }
+      }
+      const data = await blobToDataUrl(imageBlob); const img = document.createElement('img'); img.src = data; img.alt = file.name; img.style.maxWidth = '100%';
+      const selection = window.getSelection();
+      if (selection && selection.rangeCount && body.contains(selection.anchorNode)) { const range = selection.getRangeAt(0); range.insertNode(img); range.setStartAfter(img); range.collapse(true); selection.removeAllRanges(); selection.addRange(range); }
+      else body.append(img);
+      body.append(document.createElement('p'));
+    }
+  }
+  async function driveJson(path, method, body) {
+    const response = await fetch(DRIVE_API + path + (path.includes('?') ? '&supportsAllDrives=true' : '?supportsAllDrives=true'), { method, headers: { Authorization: `Bearer ${state.token}`, 'Content-Type': 'application/json' }, body: JSON.stringify(body), cache: 'no-store' });
+    if (!response.ok) { let detail=''; try { detail=(await response.json()).error?.message || ''; } catch {} if (response.status === 401 || response.status === 403) { state.driveWrite = false; if (response.status === 401) state.token = null; setWriteStatus(); } throw new Error(`Google Drive 저장 실패 (${response.status})${detail ? ': '+detail : ''}`); }
+    return response.status === 204 ? null : response.json();
+  }
+  async function driveCreateFolder(parentId, name) {
+    return driveJson('/files?fields=id,name,mimeType,parents', 'POST', { name, mimeType: FOLDER_MIME, parents: [parentId] });
+  }
+  async function driveUploadContent(fileId, blob) {
+    const response = await fetch(`https://www.googleapis.com/upload/drive/v3/files/${encodeURIComponent(fileId)}?uploadType=media&supportsAllDrives=true`, { method: 'PATCH', headers: { Authorization: `Bearer ${state.token}`, 'Content-Type': blob.type || 'application/octet-stream' }, body: blob, cache: 'no-store' });
+    if (!response.ok) { let detail=''; try { detail=(await response.json()).error?.message || ''; } catch {} if (response.status === 401 || response.status === 403) { state.driveWrite = false; if (response.status === 401) state.token = null; setWriteStatus(); } throw new Error(`Google Drive 파일 업로드 실패 (${response.status})${detail ? ': '+detail : ''}`); }
+  }
+  async function driveCreateFile(parentId, name, blob) {
+    const meta = await driveJson('/files?fields=id,name,mimeType,parents', 'POST', { name, parents: [parentId] });
+    await driveUploadContent(meta.id, blob); return meta;
+  }
+  async function driveUpdateText(fileId, text) { await driveUploadContent(fileId, new Blob([text], { type: 'application/json; charset=utf-8' })); }
+  async function driveFolderPath(boardFolderId, relative) {
+    let folderId = boardFolderId;
+    for (const part of relative.split('/').filter(Boolean)) {
+      const matches = await childItems(folderId, part);
+      const folder = matches.filter(item => item.mimeType === FOLDER_MIME);
+      if (folder.length > 1) throw new Error(`Drive 폴더 '${part}'가 중복되어 저장을 중단했습니다.`);
+      folderId = folder[0]?.id || (await driveCreateFolder(folderId, part)).id;
+    }
+    return folderId;
+  }
+  async function localWriteFile(directory, name, blob) {
+    const handle = await directory.getFileHandle(name, { create: true }); const writable = await handle.createWritable();
+    await writable.write(blob); await writable.close();
+  }
+  async function localFolderPath(boardFolderHandle, relative) {
+    let directory = boardFolderHandle;
+    for (const part of relative.split('/').filter(Boolean)) directory = await directory.getDirectoryHandle(part, { create: true });
+    return directory;
+  }
+  async function buildStoredPost(post, folderWrite) {
+    const stored = structuredClone(post); const names = [];
+    for (const data of (post.images || [])) {
+      const blob = dataUrlToBlob(data); const hash = await sha256Hex(blob); const name = `image_${hash}.${imageExtension(blob)}`;
+      await folderWrite(name, blob); names.push(name);
+    }
+    stored.images = names;
+    return stored;
+  }
+  async function savePostToDrive(context, post, expectedRevision, operation = 'post-updated') {
+    if (!state.token || !state.driveWrite) throw new Error('Google Drive 편집 권한이 없습니다.');
+    const loaded = await loadBoardDataFromDrive(context.ticker); const doc = loaded.boardDoc;
+    if (Number(doc.revision || 0) !== Number(expectedRevision || 0)) throw new Error('다른 기기 또는 Atlas에서 게시판이 먼저 변경되었습니다. 저장하지 않았습니다. 새로고침 후 다시 편집하십시오.');
+    const index = (doc.post_index || []).find(item => item.id === post.id);
+    let relative = index?.path || '';
+    if (!relative || (index && (await loadPostDataFromDrive(context.ticker, post.id)).post.cat !== post.cat)) relative = `${categoryPathFor(doc, post.cat)}/${folderSafeTitle(post.title, post.id)}/post.json`;
+    const parts = safePostPath(relative); const folderRelative = parts.slice(0, -1).join('/'); const postFolderId = await driveFolderPath(loaded.boardFolderId, folderRelative);
+    if (index && relative === index.path) {
+      const oldFile = await uniqueChild(postFolderId, 'post.json'); const oldText = await fileText(oldFile.id);
+      await driveCreateFile(postFolderId, `post_backup_${Date.now()}.json`, new Blob([oldText], { type: 'application/json' }));
+    }
+    const stored = await buildStoredPost(post, async (name, blob) => {
+      const found = await childItems(postFolderId, name);
+      if (found.length) await driveUploadContent(found[0].id, blob); else await driveCreateFile(postFolderId, name, blob);
+    });
+    const jsonBlob = new Blob([JSON.stringify(stored, null, 2)], { type: 'application/json; charset=utf-8' });
+    const existingPostFiles = await childItems(postFolderId, 'post.json');
+    if (existingPostFiles.length) await driveUploadContent(existingPostFiles[0].id, jsonBlob); else await driveCreateFile(postFolderId, 'post.json', jsonBlob);
+    doc.post_index = doc.post_index || [];
+    const entry = doc.post_index.find(item => item.id === post.id);
+    if (entry) entry.path = relative; else doc.post_index.push({ id: post.id, path: relative });
+    doc.state = doc.state || {}; if (!index) doc.state.postOrder = [post.id, ...(doc.state.postOrder || []).filter(id => id !== post.id)];
+    const boardFile = await uniqueChild(loaded.boardFolderId, 'board.json');
+    const latestDoc = JSON.parse(await fileText(boardFile.id));
+    if (Number(latestDoc.revision || 0) !== Number(expectedRevision || 0)) throw new Error('저장 중 다른 기기에서 게시판이 변경되었습니다. 색인은 갱신하지 않았습니다. 백업 파일을 확인한 뒤 다시 불러오십시오.');
+    await driveCreateFile(loaded.boardFolderId, `board_backup_${Date.now()}.json`, new Blob([JSON.stringify(latestDoc, null, 2)], { type: 'application/json' }));
+    doc.revision = Number(doc.revision || 0) + 1; doc.commit_id = makeId() + makeId().slice(0, 10); doc.layout_version = doc.layout_version || 5; doc.schema_version = doc.schema_version || 3;
+    await driveUpdateText(boardFile.id, JSON.stringify(doc, null, 2));
+    publishFirebaseChange(context.ticker, doc.revision, post.id, operation);
+    return { revision: doc.revision, boardDoc: doc };
+  }
+  async function savePostToLocal(context, post, expectedRevision) {
+    if (!state.localHandle || !state.localWrite || await state.localHandle.queryPermission({ mode: 'readwrite' }) !== 'granted') throw new Error('로컬 MyData 쓰기 권한이 없습니다. 상단의 편집 권한 허용을 다시 누르십시오.');
+    const board = await loadBoardDataFromLocal(context.ticker); const doc = board.boardDoc;
+    if (Number(doc.revision || 0) !== Number(expectedRevision || 0)) throw new Error('다른 창 또는 Atlas에서 게시판이 먼저 변경되었습니다. 저장하지 않았습니다. 새로고침 후 다시 편집하십시오.');
+    const index = (doc.post_index || []).find(item => item.id === post.id); let relative = index?.path || '';
+    if (!relative || (index && (await loadPostDataFromLocal(context.ticker, post.id)).post.cat !== post.cat)) relative = `${categoryPathFor(doc, post.cat)}/${folderSafeTitle(post.title, post.id)}/post.json`;
+    const parts = safePostPath(relative); const directory = await localFolderPath(board.boardFolderHandle, parts.slice(0, -1).join('/'));
+    if (index && relative === index.path) {
+      const old = await directory.getFileHandle('post.json'); await localWriteFile(directory, `post_backup_${Date.now()}.json`, await old.getFile());
+    }
+    const stored = await buildStoredPost(post, async (name, blob) => localWriteFile(directory, name, blob));
+    await localWriteFile(directory, 'post.json', new Blob([JSON.stringify(stored, null, 2)], { type: 'application/json; charset=utf-8' }));
+    doc.post_index = doc.post_index || []; const entry = doc.post_index.find(item => item.id === post.id);
+    if (entry) entry.path = relative; else doc.post_index.push({ id: post.id, path: relative });
+    doc.state = doc.state || {}; if (!index) doc.state.postOrder = [post.id, ...(doc.state.postOrder || []).filter(id => id !== post.id)];
+    const boardFileHandle = await board.boardFolderHandle.getFileHandle('board.json');
+    const latestBoardFile = await boardFileHandle.getFile(); const latestDoc = JSON.parse(await latestBoardFile.text());
+    if (Number(latestDoc.revision || 0) !== Number(expectedRevision || 0)) throw new Error('저장 중 다른 창에서 게시판이 변경되었습니다. 색인은 갱신하지 않았습니다. 백업 파일을 확인한 뒤 다시 불러오십시오.');
+    await localWriteFile(board.boardFolderHandle, `board_backup_${Date.now()}.json`, latestBoardFile);
+    doc.revision = Number(doc.revision || 0) + 1; doc.commit_id = makeId() + makeId().slice(0, 10); doc.layout_version = doc.layout_version || 5; doc.schema_version = doc.schema_version || 3;
+    await localWriteFile(board.boardFolderHandle, 'board.json', new Blob([JSON.stringify(doc, null, 2)], { type: 'application/json; charset=utf-8' }));
+    return { revision: doc.revision, boardDoc: doc };
+  }
+  async function saveEditorPost() {
+    const context = state.editorPost; if (!context) return;
+    const title = $('editorTitle').value.trim(); const cat = $('editorCategory').value;
+    if (!title) { $('editorStatus').textContent = '제목을 입력하십시오.'; $('editorTitle').focus(); return; }
+    if (!cat) { $('editorStatus').textContent = '카테고리를 선택하십시오.'; return; }
+    const button = $('saveEditorBtn'); button.disabled = true; $('editorStatus').textContent = '사진과 게시글을 저장하고 있습니다. 잠시 기다려 주십시오.';
+    try {
+      const post = structuredClone(context.post); post.title = title; post.cat = cat; post.text = ''; post.rich = true; post.updated = Date.now();
+      const converted = await editorImagesToPost(); post.text = converted.html; post.images = converted.images;
+      const expectedRevision = Number(context.boardDoc.revision || 0);
+      const useLocal = context.source === 'local' || (context.source === 'cache' && !!state.localHandle);
+      let result;
+      if (useLocal) {
+        if (!state.localWrite) throw new Error('이 게시글은 로컬 MyData에서 열었습니다. 상단의 편집 권한 허용을 눌러 로컬 쓰기 권한을 먼저 허용하십시오.');
+        result = await savePostToLocal({ ...context, ticker: context.ticker }, post, expectedRevision);
+      } else {
+        if (!state.driveWrite) throw new Error('이 게시글은 Google Drive에서 열었습니다. 상단의 편집 권한 허용을 눌러 Drive 쓰기 권한을 먼저 허용하십시오.');
+        if (!navigator.onLine) {
+          await enqueueDrivePost(context.ticker, post, expectedRevision, 'post-saved');
+          $('editorDialog').close(); state.editorPost = null;
+          setMessage('인터넷 연결이 없어 변경 내용을 이 기기에 임시 보관했습니다. 연결이 복구되고 Drive 편집 권한이 유효하면 자동으로 전송합니다.');
+          return;
+        }
+        result = await savePostToDrive({ ...context, ticker: context.ticker }, post, expectedRevision, 'post-saved');
+      }
+      $('editorDialog').close(); state.editorPost = null;
+      await dbClear('cache'); await updateCacheStatus();
+      setMessage('게시글을 저장했습니다. 원본 MyData 파일과 게시판 색인을 갱신했습니다.');
+      if (state.categoryContext?.ticker === context.ticker) await openCategory(context.ticker, state.categoryContext.categoryId);
+      await openPost(context.ticker, post.id, { keepCategory: true });
+    } catch (error) { if (/readwrite 권한|쓰기 권한/.test(error.message || '')) { state.localWrite = false; setWriteStatus(); } $('editorStatus').textContent = error.message || String(error); }
+    finally { button.disabled = false; }
+  }
+  async function addComment() {
+    const text = $('commentInput').value.trim(); if (!text || !state.currentPost) return;
+    if (!(state.localWrite || state.driveWrite)) { setMessage('댓글을 저장하려면 편집 권한을 먼저 허용하십시오.', true); return; }
+    try {
+      const context = state.currentPost; const loaded = await loadPostData(context.ticker, context.postId);
+      const post = structuredClone(loaded.post); post.comments = post.comments || [];
+      const imageBlobs = await loadImageBlobs(loaded.post, loaded);
+      if (imageBlobs.some(blob => !(blob instanceof Blob) && !(typeof blob === 'string' && blob.startsWith('data:image/')))) throw new Error('기존 사진 원본을 모두 읽지 못했습니다. 사진을 보존하기 위해 댓글 저장을 중단했습니다.');
+      post.images = await Promise.all(imageBlobs.map(async blob => blob instanceof Blob ? await blobToDataUrl(blob) : blob));
+      post.comments.push({ id: makeId(), text, created: Date.now() }); post.updated = Date.now();
+      const boardContext = { ...loaded, ticker: context.ticker };
+      if (loaded.source === 'local') { if (!state.localWrite) throw new Error('로컬 MyData 댓글 저장을 위해 readwrite 권한을 허용하십시오.'); await savePostToLocal(boardContext, post, loaded.boardDoc.revision); }
+      else {
+        if (!state.driveWrite) throw new Error('Google Drive 댓글 저장을 위해 편집 권한을 허용하십시오.');
+        if (!navigator.onLine) { await enqueueDrivePost(context.ticker, post, loaded.boardDoc.revision, 'comment-added'); $('commentInput').value = ''; setMessage('인터넷 연결이 없어 댓글을 이 기기에 임시 보관했습니다. 연결 복구 후 Google Drive로 전송합니다.'); return; }
+        await savePostToDrive(boardContext, post, loaded.boardDoc.revision, 'comment-added');
+      }
+      await dbClear('cache'); await updateCacheStatus(); await openPost(context.ticker, context.postId, { keepCategory: true });
+      setMessage('댓글을 저장했습니다.');
+    } catch (error) { if (/readwrite 권한|쓰기 권한/.test(error.message || '')) { state.localWrite = false; setWriteStatus(); } setMessage(error.message || String(error), true); }
+  }
+
+  function setupLightbox() {
+    const box = $('imageLightbox'), image = $('lightboxImage');
+    function transform() { image.style.transform = `translate(${state.lightboxX}px,${state.lightboxY}px) scale(${state.lightboxScale})`; }
+    function reset() { state.lightboxScale = 1; state.lightboxX = 0; state.lightboxY = 0; transform(); }
+    function show(index) {
+      if (!state.lightboxItems.length) return;
+      state.lightboxIndex = (index + state.lightboxItems.length) % state.lightboxItems.length;
+      image.src = state.lightboxItems[state.lightboxIndex].src; image.alt = state.lightboxItems[state.lightboxIndex].alt || '사진 원본';
+      $('lightboxCounter').textContent = `${state.lightboxIndex + 1} / ${state.lightboxItems.length}`;
+      $('lightboxPrev').classList.toggle('hidden', state.lightboxItems.length < 2); $('lightboxNext').classList.toggle('hidden', state.lightboxItems.length < 2); reset();
+    }
+    function open(target) {
+      state.lightboxItems = [...$('postBody').querySelectorAll('img'), ...$('postImages').querySelectorAll('img')].filter(img => img.src).map(img => ({ src: img.src, alt: img.alt }));
+      const index = state.lightboxItems.findIndex(item => item.src === target.src); show(Math.max(0, index)); box.classList.remove('hidden'); box.focus(); document.body.classList.add('lightbox-open');
+    }
+    function close() { box.classList.add('hidden'); document.body.classList.remove('lightbox-open'); image.src = ''; state.lightboxPointers.clear(); }
+    $('postBody').addEventListener('click', event => { const target = event.target.closest('img'); if (target) { event.preventDefault(); open(target); } });
+    $('postImages').addEventListener('click', event => { const target = event.target.closest('img'); if (target) { event.preventDefault(); open(target); } });
+    $('lightboxClose').onclick = close; $('lightboxPrev').onclick = () => show(state.lightboxIndex - 1); $('lightboxNext').onclick = () => show(state.lightboxIndex + 1);
+    $('lightboxZoomIn').onclick = () => { state.lightboxScale = Math.min(6, state.lightboxScale * 1.25); transform(); };
+    $('lightboxZoomOut').onclick = () => { state.lightboxScale = Math.max(1, state.lightboxScale / 1.25); if (state.lightboxScale === 1) { state.lightboxX = 0; state.lightboxY = 0; } transform(); };
+    $('lightboxZoomReset').onclick = reset;
+    box.addEventListener('click', event => { if (event.target === box) close(); });
+    box.addEventListener('wheel', event => { event.preventDefault(); state.lightboxScale = Math.max(1, Math.min(6, state.lightboxScale * (event.deltaY < 0 ? 1.12 : .89))); transform(); }, { passive: false });
+    image.addEventListener('pointerdown', event => { image.setPointerCapture(event.pointerId); state.lightboxPointers.set(event.pointerId, { x:event.clientX, y:event.clientY }); image.dataset.dragX = String(event.clientX); image.dataset.dragY = String(event.clientY); image.dataset.baseX = String(state.lightboxX); image.dataset.baseY = String(state.lightboxY); if (state.lightboxPointers.size === 2) { const p=[...state.lightboxPointers.values()]; state.lightboxPinchDistance=Math.hypot(p[0].x-p[1].x,p[0].y-p[1].y); state.lightboxPinchScale=state.lightboxScale; } });
+    image.addEventListener('pointermove', event => { if (!state.lightboxPointers.has(event.pointerId)) return; state.lightboxPointers.set(event.pointerId,{x:event.clientX,y:event.clientY}); if (state.lightboxPointers.size >= 2) { const p=[...state.lightboxPointers.values()]; const distance=Math.hypot(p[0].x-p[1].x,p[0].y-p[1].y); if (state.lightboxPinchDistance) state.lightboxScale=Math.max(1,Math.min(6,state.lightboxPinchScale*distance/state.lightboxPinchDistance)); } else if (state.lightboxScale > 1) { state.lightboxX=Number(image.dataset.baseX||0)+event.clientX-Number(image.dataset.dragX||event.clientX); state.lightboxY=Number(image.dataset.baseY||0)+event.clientY-Number(image.dataset.dragY||event.clientY); } transform(); });
+    for (const type of ['pointerup','pointercancel','lostpointercapture']) image.addEventListener(type,event=>{state.lightboxPointers.delete(event.pointerId);if(state.lightboxPointers.size<2)state.lightboxPinchDistance=0;});
+    document.addEventListener('keydown', event => { if (box.classList.contains('hidden')) return; if (event.key==='Escape') close(); else if (event.key==='ArrowLeft') show(state.lightboxIndex-1); else if (event.key==='ArrowRight') show(state.lightboxIndex+1); else if (event.key==='+') {state.lightboxScale=Math.min(6,state.lightboxScale*1.2);transform();} else if (event.key==='-') {state.lightboxScale=Math.max(1,state.lightboxScale/1.2);transform();} });
+  }
+
+  $('enableWriteBtn').onclick = enableWriteAccess;
+  $('firebaseSignInBtn').onclick = signInFirebase;
+  $('exportConflictBtn').onclick = exportConflictQueue;
+  $('firebaseSignOutBtn').onclick = signOutFirebase;
+  $('syncNoticeBtn').onclick = async () => { const ticker = state.currentPost?.ticker || state.categoryContext?.ticker; if (state.editorPost && !window.confirm('편집 중인 내용은 저장되지 않은 상태일 수 있습니다. 최신 내용을 다시 불러오시겠습니까?')) return; if (state.editorPost) $('editorDialog').close(); if (ticker) await refreshCurrentFromDrive(ticker); };
+  window.addEventListener('online', () => { updateSyncStatus(); flushDriveOutbox(); });
+  window.addEventListener('offline', updateSyncStatus);
+  $('closeEditorBtn').onclick = () => $('editorDialog').close(); $('cancelEditorBtn').onclick = () => $('editorDialog').close();
+  $('saveEditorBtn').onclick = saveEditorPost;
+  document.querySelectorAll('.editor-toolbar [data-command]').forEach(button => button.onclick = () => { $('editorBody').focus(); document.execCommand(button.dataset.command, false, null); });
+  $('editorLinkBtn').onclick = () => { const url = window.prompt('링크 주소를 입력하십시오. https:// 주소만 허용됩니다.'); if (url && /^https?:\/\//i.test(url)) { $('editorBody').focus(); document.execCommand('createLink', false, url); } };
+  $('editorImageBtn').onclick = () => $('editorImageInput').click();
+  $('editorImageInput').onchange = async event => { await addEditorFiles([...event.target.files]); event.target.value = ''; };
+  $('editorDialog').addEventListener('close', () => { state.editorPost = null; state.editorGallery = []; $('editorGallery').replaceChildren(); });
+  setupLightbox(); setWriteStatus();
+  initializeFirebaseSync();
+  updateSyncStatus();
   $('saveClientIdBtn').onclick = () => {
     const value = $('clientIdInput').value.trim();
     if (!/^[\w.-]+\.apps\.googleusercontent\.com$/.test(value)) { setMessage('올바른 Google OAuth 클라이언트 ID 형식이 아닙니다.', true); return; }
@@ -622,6 +1199,7 @@
     await updateCacheStatus();
     try { if (navigator.storage?.persist) await navigator.storage.persist(); } catch {}
     const permission = await restoreLocalHandle();
+    setWriteStatus();
     if (permission === 'granted') {
       $('changeLocalBtn').classList.remove('hidden'); $('authState').textContent = '로컬 연결';
       $('localState').textContent = `로컬 MyData 사용 가능 · ${state.localHandle.name}`;

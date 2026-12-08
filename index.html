@@ -6,18 +6,25 @@
   <meta name="robots" content="noindex,nofollow,noarchive">
   <meta name="referrer" content="no-referrer">
   <meta name="theme-color" content="#101820">
-  <title>Atlas Reader</title>
-  <link rel="stylesheet" href="./styles.css?v=1.2.1">
-  <script src="./config.js?v=1.2.1"></script>
+  <title>Atlas Board</title>
+  <link rel="stylesheet" href="./styles.css?v=1.4.0">
+  <script src="./config.js?v=1.4.0"></script>
   <script src="https://accounts.google.com/gsi/client" async defer></script>
-  <script src="./app.js?v=1.2.1" defer></script>
+  <script src="https://www.gstatic.com/firebasejs/10.14.1/firebase-app-compat.js" defer></script>
+  <script src="https://www.gstatic.com/firebasejs/10.14.1/firebase-auth-compat.js" defer></script>
+  <script src="https://www.gstatic.com/firebasejs/10.14.1/firebase-firestore-compat.js" defer></script>
+  <script src="./app.js?v=1.4.0" defer></script>
 </head>
 <body>
   <header class="topbar">
-    <a class="brand" href="./" aria-label="Atlas Reader 홈"><span class="brand-mark">A</span><span>ATLAS <b>READER</b></span></a>
+    <a class="brand" href="./" aria-label="Atlas Board 홈"><span class="brand-mark">A</span><span>ATLAS <b>BOARD</b></span></a>
     <div class="top-actions">
       <button id="themeToggleBtn" class="ghost theme-toggle" type="button" aria-label="라이트 모드로 전환">☀️ 라이트 모드</button>
       <span id="authState" class="status">연결 전</span>
+      <span id="firebaseState" class="status">Firebase 설정 필요</span>
+      <button id="firebaseSignInBtn" class="secondary" type="button">Firebase 동기화 연결</button>
+      <button id="firebaseSignOutBtn" class="ghost hidden" type="button">Firebase 연결 해제</button>
+      <button id="enableWriteBtn" class="secondary hidden" type="button">편집 권한 허용</button>
       <button id="signInBtn" class="primary">Google Drive 연결</button>
       <button id="signOutBtn" class="ghost hidden">연결 해제</button>
     </div>
@@ -25,14 +32,14 @@
 
   <main class="shell">
     <section id="setupPanel" class="panel setup-panel">
-      <div class="eyebrow">PRIVATE DRIVE READER</div>
-      <h1>Market Atlas 게시글을<br>독립적으로 열람합니다.</h1>
-      <p class="lede">Market Atlas의 START.bat 없이 브라우저에서 게시글을 엽니다. PC에서는 선택한 로컬 MyData를 먼저 읽고, 없거나 접근할 수 없으면 Google Drive를 사용합니다. 스마트폰은 Google Drive를 기본으로 사용합니다.</p>
-      <div class="notice"><strong>읽기 전용 · 로컬 우선 / Drive 대체</strong><br>PC에서는 사용자가 선택한 MyData 폴더와 하위 파일만 읽습니다. 로컬 폴더가 없거나 접근할 수 없으면 Google Drive를 사용합니다. 스마트폰은 Google Drive를 기본 경로로 사용합니다. 게시글과 이미지는 브라우저 IndexedDB에 캐시되며 원본 파일은 수정하거나 삭제하지 않습니다. Google Drive OAuth 권한은 선택 폴더에 한정되지 않는 Drive 읽기 전용 범위입니다.</div>
+      <div class="eyebrow">PRIVATE ATLAS BOARD</div>
+      <h1>Market Atlas 게시글을<br>독립적으로 열고 작성·수정합니다.</h1>
+      <p class="lede">Market Atlas의 START.bat 없이 브라우저에서 게시글을 열고 작성·수정합니다. Firebase는 기기 간 변경 알림과 오프라인 저장 대기열을 보조하며, 원본 게시글과 사진은 Google Drive에 저장합니다. PC에서는 선택한 로컬 MyData를 먼저 읽고, 없거나 접근할 수 없으면 Google Drive를 사용합니다. 스마트폰은 Google Drive를 기본으로 사용합니다.</p>
+      <div class="notice"><strong>로컬 우선 / Google Drive 대체 · 읽기 및 편집</strong><br>PC에서는 사용자가 선택한 MyData 폴더를 우선 사용합니다. 기본은 읽기이며, 별도 편집 권한을 허용한 경우에만 해당 폴더에 저장합니다. 로컬 폴더가 없거나 접근할 수 없으면 Google Drive를 사용합니다. 스마트폰은 Google Drive를 기본 경로로 사용합니다. 게시글과 이미지는 브라우저 IndexedDB에 캐시되며 읽기만 할 때는 원본을 변경하지 않습니다. 게시글을 저장하려면 별도의 편집 권한을 허용해야 합니다. Google Drive 편집 권한은 해당 계정의 Drive 전체에 적용될 수 있으므로 권한 안내를 확인한 뒤 직접 승인하십시오.</div>
       <div id="localFolderTools" class="config-box local-folder-tools">
         <label>PC 로컬 MyData 연결 (우선 사용)</label>
         <div class="inline-input"><button id="chooseLocalBtn" class="secondary" type="button">하드디스크에서 MyData 폴더 선택</button><button id="allowLocalBtn" class="secondary hidden" type="button">저장된 폴더 접근 허용</button></div>
-        <small id="localFolderStatus">D드라이브 등에서 MyData 폴더를 한 번 선택하십시오. 선택한 폴더와 하위 항목만 읽습니다.</small>
+        <small id="localFolderStatus">D드라이브 등에서 MyData 폴더를 한 번 선택하십시오. 선택한 폴더와 하위 항목을 읽고, 편집 권한 승인 시 저장합니다.</small>
       </div>
       <div id="localState" class="message" aria-live="polite"></div>
       <div id="clientConfig" class="config-box">
@@ -50,24 +57,26 @@
 
     <section id="readerPanel" class="reader-panel hidden">
       <div class="reader-toolbar">
-        <div><div class="eyebrow">READ ONLY · LOCAL FIRST / GOOGLE DRIVE FALLBACK</div><div id="sourceLabel" class="source-label">MyData 연결됨</div></div>
-        <div class="reader-tools"><span id="cacheStatus" class="cache-status">캐시 확인 중</span><button id="clearCacheBtn" class="ghost" type="button">캐시 삭제</button><button id="changeLocalBtn" class="ghost hidden" type="button">로컬 폴더 변경</button><button id="changeFolderBtn" class="ghost hidden" type="button">Drive 폴더 변경</button></div>
+        <div><div class="eyebrow">LOCAL FIRST / GOOGLE DRIVE FALLBACK</div><div id="sourceLabel" class="source-label">MyData 연결됨</div></div>
+        <div class="reader-tools"><span id="cacheStatus" class="cache-status">캐시 확인 중</span><span id="syncStatus" class="cache-status">동기화 상태 확인 중</span><button id="exportConflictBtn" class="ghost" type="button">충돌 데이터 내보내기</button><button id="clearCacheBtn" class="ghost" type="button">캐시 삭제</button><button id="changeLocalBtn" class="ghost hidden" type="button">로컬 폴더 변경</button><button id="changeFolderBtn" class="ghost hidden" type="button">Drive 폴더 변경</button></div>
       </div>
+      <div id="syncNotice" class="sync-notice hidden" role="status"><span id="syncNoticeText"></span><button id="syncNoticeBtn" class="secondary" type="button">최신 내용 불러오기</button></div>
       <div id="loading" class="loading hidden"><span class="spinner"></span><span id="loadingText">게시글을 불러오는 중입니다.</span></div>
       <div id="errorPanel" class="error-panel hidden"></div>
       <section id="categoryView" class="category-view hidden">
-        <div class="category-view-head"><div class="eyebrow">READ ONLY · CATEGORY</div><h1 id="categoryTitle">전체 게시글</h1><p id="categorySubtitle" class="source-label"></p></div>
+        <div class="category-view-head"><div><div class="eyebrow">ATLAS BOARD · CATEGORY</div><h1 id="categoryTitle">전체 게시글</h1><p id="categorySubtitle" class="source-label"></p></div><div class="category-actions"><button id="newPostBtn" class="primary" type="button">＋ 새 게시글</button></div></div>
         <div id="categoryPosts" class="category-posts"></div>
       </section>
       <article id="postView" class="post-view hidden">
         <button id="backToCategoryBtn" class="ghost back-category hidden" type="button">← 카테고리로 돌아가기</button>
         <div id="postMeta" class="post-meta"></div>
+        <div id="postActions" class="post-actions"></div>
         <h1 id="postTitle" class="post-title"></h1>
         <div id="postBody" class="post-body"></div>
         <div id="postImages" class="post-images"></div>
         <div id="postAttachments" class="post-attachments"></div>
-        <section id="commentsSection" class="comments-section"><h2>댓글 <span id="commentCount">0</span></h2><div id="commentsList"></div></section>
-        <div class="reader-footer">Atlas Reader · 읽기 전용</div>
+        <section id="commentsSection" class="comments-section"><h2>댓글 <span id="commentCount">0</span></h2><div id="commentsList"></div><div class="comment-compose"><textarea id="commentInput" rows="3" placeholder="댓글을 입력하십시오."></textarea><button id="addCommentBtn" class="primary" type="button">댓글 등록</button></div></section>
+        <div class="reader-footer">Atlas Board · 게시글 열람 및 편집</div>
       </article>
       <section id="manualOpen" class="manual-open hidden">
         <h2>게시글 주소 입력</h2>
@@ -76,6 +85,26 @@
       </section>
     </section>
   </main>
-  <footer class="site-footer">Atlas Reader · Market Atlas 독립 게시글 뷰어</footer>
+
+  <dialog id="editorDialog" class="editor-dialog">
+    <form method="dialog" class="editor-panel" onsubmit="return false">
+      <div class="editor-head"><div><div class="eyebrow">ATLAS BOARD EDITOR</div><h2 id="editorHeading">게시글 작성</h2></div><button id="closeEditorBtn" class="ghost" type="button" aria-label="닫기">✕</button></div>
+      <label class="editor-field">카테고리<select id="editorCategory"></select></label>
+      <label class="editor-field">제목<input id="editorTitle" maxlength="200" placeholder="게시글 제목"></label>
+      <div class="editor-toolbar">
+        <button type="button" data-command="bold"><b>B</b></button><button type="button" data-command="italic"><i>I</i></button><button type="button" data-command="underline"><u>U</u></button><button type="button" data-command="insertUnorderedList">목록</button><button type="button" id="editorLinkBtn">링크</button><button type="button" id="editorImageBtn">사진 삽입</button>
+        <input id="editorImageInput" type="file" accept="image/*" multiple hidden>
+      </div>
+      <div id="editorBody" class="editor-body" contenteditable="true" data-placeholder="내용을 입력하십시오."></div>
+      <div class="editor-gallery-wrap"><strong>별도 첨부 사진</strong><div id="editorGallery" class="editor-gallery"></div></div>
+      <div class="editor-foot"><span id="editorStatus" class="source-label">저장 전에는 원본 데이터가 변경되지 않습니다.</span><div><button id="cancelEditorBtn" class="ghost" type="button">취소</button><button id="saveEditorBtn" class="primary" type="button">저장</button></div></div>
+    </form>
+  </dialog>
+  <div id="imageLightbox" class="image-lightbox hidden" role="dialog" aria-modal="true" aria-label="사진 원본 보기" tabindex="-1">
+    <div class="lightbox-toolbar"><span id="lightboxCounter">1 / 1</span><div><button id="lightboxZoomOut" type="button" aria-label="축소">−</button><button id="lightboxZoomReset" type="button">화면 맞춤</button><button id="lightboxZoomIn" type="button" aria-label="확대">＋</button><button id="lightboxClose" type="button" aria-label="닫기">✕</button></div></div>
+    <button id="lightboxPrev" class="lightbox-nav prev" type="button" aria-label="이전 사진">‹</button><img id="lightboxImage" alt="사진 원본"><button id="lightboxNext" class="lightbox-nav next" type="button" aria-label="다음 사진">›</button>
+    <div class="lightbox-hint">두 손가락으로 확대·축소 · 확대 후 드래그하여 이동</div>
+  </div>
+  <footer class="site-footer">Atlas Board · Market Atlas 독립 게시글</footer>
 </body>
 </html>

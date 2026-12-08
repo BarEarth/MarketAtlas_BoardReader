@@ -1,6 +1,6 @@
-# Market Atlas Board Reader v1.2.1
+# Market Atlas Board v1.4.0
 
-Market Atlas의 `START.bat` 및 로컬 Python 서버 없이 게시글을 읽는 독립형 정적 웹 뷰어입니다. 기존 게시글 URL과 MyData 저장 구조는 유지하며, PC에서는 로컬 MyData를 우선 읽고 사용할 수 없으면 Google Drive로 전환합니다. 스마트폰은 Google Drive를 기본 경로로 사용합니다.
+Market Atlas의 `START.bat` 및 로컬 Python 서버 없이 게시글을 열람하고 작성·수정하는 독립형 정적 웹 앱입니다. 기존 게시글 URL과 MyData 저장 구조는 유지하며, PC에서는 로컬 MyData를 우선 읽고 사용할 수 없으면 Google Drive로 전환합니다. 스마트폰은 Google Drive를 기본 경로로 사용합니다.
 
 ## 1. 데이터 연결 구조
 
@@ -8,11 +8,11 @@ Market Atlas의 `START.bat` 및 로컬 Python 서버 없이 게시글을 읽는 
 
 1. Reader에서 **하드디스크에서 MyData 폴더 선택**을 누릅니다.
 2. Windows 폴더 선택창에서 기존 `D:\...\MyData` 폴더를 선택합니다. 폴더를 자동으로 탐색하지는 않습니다. 브라우저 보안상 사용자가 최초 1회 직접 선택해야 합니다.
-3. 브라우저는 선택한 폴더와 그 하위 항목에 대해서만 읽기 권한을 요청합니다.
+3. 브라우저는 선택한 폴더와 그 하위 항목에 대해서만 읽기 권한을 요청합니다. 저장하려면 상단의 편집 권한 허용을 눌러 readwrite 권한을 추가로 승인합니다.
 4. 다음 방문부터 저장된 폴더 핸들과 권한을 확인합니다. 브라우저가 권한 재확인을 요구하면 **저장된 폴더 접근 허용**을 누릅니다.
 5. 로컬 폴더가 없거나 권한이 없거나 게시글/파일을 찾지 못하면 Google Drive 연결을 대체 경로로 사용합니다.
 
-로컬 접근은 Chromium 계열 데스크톱 브라우저의 File System Access API에 의존합니다. GitHub Pages처럼 HTTPS로 제공되는 페이지에서 사용해야 합니다. 이 앱은 폴더를 `read` 모드로만 엽니다. 로컬 MyData에 파일을 쓰거나 수정하거나 삭제하지 않습니다.
+로컬 접근은 Chromium 계열 데스크톱 브라우저의 File System Access API에 의존합니다. GitHub Pages처럼 HTTPS로 제공되는 페이지에서 사용해야 합니다. 처음 연결할 때는 `read` 모드로 열고, 사용자가 **편집 권한 허용**을 누르면 해당 폴더의 `readwrite` 권한을 별도로 요청합니다. 쓰기 권한이 승인된 경우에만 게시글 저장을 수행합니다.
 
 ### 스마트폰 및 로컬 폴더가 없는 PC: Google Drive
 
@@ -53,7 +53,7 @@ Market Atlas의 `START.bat` 및 로컬 Python 서버 없이 게시글을 읽는 
    - Redirect URI: 별도 입력하지 않습니다(Google Identity Services Token Model 사용).
 5. Client ID를 Reader의 입력란에 붙여 넣고 저장합니다. Client Secret은 사용하지 않습니다.
 
-앱은 `https://www.googleapis.com/auth/drive.readonly` 범위를 요청합니다. 이 범위는 해당 Google 계정이 접근할 수 있는 Drive 파일 전체에 대한 읽기 권한입니다. 앱 코드가 실제 조회하는 범위는 선택한 MyData 폴더와 그 하위 항목이지만 OAuth 권한 자체가 선택 폴더에만 제한되는 것은 아닙니다. 승인 화면을 확인한 뒤 동의하십시오.
+기본 열람은 `https://www.googleapis.com/auth/drive.readonly` 범위를 사용합니다. 저장 기능을 사용하려면 상단의 **편집 권한 허용**을 눌러 `https://www.googleapis.com/auth/drive` 전체 Drive 권한을 별도로 승인해야 합니다. 이 편집 범위는 선택한 MyData 폴더에만 한정되지 않고 해당 Google 계정이 접근할 수 있는 Drive 파일 전체에 적용될 수 있습니다. 승인 화면을 반드시 확인하고 본인이 신뢰하는 배포본에서만 승인하십시오.
 
 ## 4. GitHub Pages 배포
 
@@ -65,11 +65,11 @@ Market Atlas의 `START.bat` 및 로컬 Python 서버 없이 게시글을 읽는 
 
 Market Atlas v3.20.60의 게시글/게시판/카테고리 링크 주소는 변경하지 않아도 됩니다.
 
-## 5. 읽기 전용 및 보안
+## 5. 권한 및 보안
 
-- Google Drive는 `drive.readonly` 범위로 조회합니다.
-- 로컬 폴더는 File System Access API의 `read` 권한으로만 접근합니다.
-- Reader는 원본 파일을 생성, 수정, 이동, 이름 변경 또는 삭제하지 않습니다.
+- 기본 열람은 `drive.readonly` 범위로 조회합니다. 저장을 승인한 경우에는 별도로 승인된 `drive` 범위를 사용합니다.
+- 로컬 폴더는 처음 `read`로 연결하고, 저장할 때 `readwrite` 권한을 별도로 요청합니다.
+- 게시글 저장 시 게시글/게시판 JSON 백업을 먼저 생성하고, 게시글 파일을 저장한 뒤 `board.json` 색인을 마지막에 갱신합니다.
 - IndexedDB에는 조회 성능을 위한 브라우저 캐시만 저장합니다.
 - 게시글 원본, 사진, 댓글, OAuth Access Token, Client Secret을 GitHub 저장소에 올리지 마십시오.
 - OAuth Client ID는 웹앱에서 사용하는 공개 식별자이며 Client Secret과 다릅니다.
@@ -82,5 +82,26 @@ Market Atlas v3.20.60의 게시글/게시판/카테고리 링크 주소는 변�
 - Google Drive 데스크톱 앱의 스트리밍 파일은 로컬 읽기 시에도 실제 다운로드가 발생할 수 있습니다. 빠른 로컬 읽기를 원하면 MyData를 오프라인 사용 가능하도록 설정하십시오.
 - 브라우저별 캐시이며 여러 기기 사이에서 공유되지 않습니다.
 - IndexedDB 저장 용량은 브라우저 정책에 따라 제한되며, 저장 공간 부족/정리/사이트 데이터 삭제 시 캐시가 사라질 수 있습니다.
-- 게시글 작성/수정/삭제 및 댓글 작성/수정/삭제는 제공하지 않습니다.
+- 게시글 작성·수정과 댓글 추가를 지원합니다. 게시글 삭제, 댓글 수정·삭제, 카테고리 생성·이동은 아직 제공하지 않습니다.
 - 실제 Google OAuth, Drive 데이터, 로컬 폴더 권한, 모바일 기기 동작은 사용자의 배포 환경에서 최종 확인해야 합니다.
+
+## 7. Atlas Board v1.3.0 변경 사항
+
+- 게시글 사진을 누르면 전체 화면 원본 보기로 열립니다. 모바일 핀치 확대·축소, 확대 후 드래그, 이전/다음 사진, 화면 맞춤 복귀를 지원합니다.
+- 분리 저장된 `post_index`의 실제 `post.json` 파일을 읽어 카테고리 목록을 구성합니다.
+- 모바일·PC에서 기존 게시글 수정, 새 게시글 작성, 본문 사진 삽입, 댓글 추가를 지원합니다.
+- 저장 전 게시판 `revision`을 다시 확인하고, 기존 `post.json` 및 `board.json` 백업 파일을 생성한 뒤 게시글 파일을 저장하고 마지막에 `board.json` 색인을 갱신합니다. 기존 게시글의 사용자 정렬 순서는 유지하고 새 글만 최상단에 추가합니다.
+- 로컬 MyData는 편집 권한을 별도로 요청합니다. Google Drive는 읽기 권한과 편집 권한을 별도로 승인합니다.
+- 기존 게시글 데이터 구조(`board.json`, `post_index`, 카테고리 폴더, `post.json`, 이미지 파일)를 유지합니다.
+- 실제 Google OAuth 승인, Google Drive 쓰기, 모바일 기기 저장은 배포한 Google Cloud OAuth 설정과 계정에서 최종 확인해야 합니다.
+
+
+## 8. Atlas Board v1.4.0 — Firebase 실시간 알림 및 오프라인 대기열
+
+- Firebase Authentication / Cloud Firestore 연동을 선택 기능으로 추가했습니다. Firebase 설정값이 비어 있으면 기존 Drive 기능은 그대로 작동합니다.
+- Firestore에는 게시글 원문이나 사진을 저장하지 않습니다. 티커, revision, 게시글 ID, 변경 유형, 변경 시각 등 최소 메타데이터만 저장합니다. 원본은 기존 Google Drive `MyData`에 유지됩니다.
+- 동일 Firebase 계정으로 연결된 다른 기기는 Firestore 변경 이벤트를 수신하고, 편집 중이 아닐 때 Drive의 최신 게시글/게시판을 다시 불러옵니다. 편집 중에는 자동으로 덮어쓰지 않고 알림만 표시합니다.
+- 인터넷이 끊긴 상태에서 게시글/댓글을 저장하면 IndexedDB `outbox`에 임시 보관합니다. 네트워크가 복구되고 Drive 편집 권한이 유효하면 순차 전송합니다.
+- 오프라인 대기 항목에서 revision 충돌이 발생하면 자동 덮어쓰지 않고 충돌 항목으로 보존합니다.
+- Firebase 프로젝트 생성, Google 로그인 공급자 활성화, Authorized domain 등록, Firestore Rules 게시 및 `config.js` 설정은 사용자의 Firebase Console에서 한 번 수행해야 합니다. `syncNamespace`는 PC·모바일에서 같은 값이어야 합니다. PC 로컬 우선 모드의 실시간 새로고침은 해당 로컬 MyData 폴더가 Google Drive 데스크톱 동기화 폴더일 때 가능합니다. 자세한 내용은 `FIREBASE_SETUP_KO.md`, `firebase.json`, `firestore.rules`를 참조하십시오.
+- Firebase는 동기화 알림/인증 보조 계층이며 Google Drive를 대체하지 않습니다. Firebase 로그인과 Google Drive OAuth 편집 승인은 각각 별도로 필요합니다.

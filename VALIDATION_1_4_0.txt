@@ -1,0 +1,13 @@
+Market Atlas Board v1.4.0 정적 검증
+
+검증 항목:
+- app.js Node.js 문법 검사
+- HTML 필수 Firebase/동기화 요소 ID 확인
+- Firebase 설정 파일 placeholder 및 비밀키 미포함 확인
+- Firestore 보안 규칙 파일 존재 및 사용자별 경로 제한 확인
+- Pages workflow가 정적 웹 파일만 배포하는지 확인
+- IndexedDB schema version 2 및 outbox store 확인
+- Drive 저장 이후 Firestore 변경 알림 호출 확인
+- 오프라인 게시글/댓글 outbox enqueue 및 온라인 flush 연결 확인
+
+브라우저 실구동, Google OAuth, Firebase 로그인, Firestore 실시간 알림, 실제 Google Drive 쓰기/동기화는 사용자의 Firebase/Google Cloud 프로젝트 설정 및 실제 기기에서 최종 확인해야 합니다. 이 환경에서는 외부 계정 인증을 수행하지 않았습니다.
