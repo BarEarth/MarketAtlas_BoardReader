@@ -16,21 +16,11 @@
 6. Firestore Database를 생성합니다.
 7. Firestore → Rules에 이 폴더의 `firestore.rules` 내용을 게시합니다. Firebase CLI를 사용한다면 함께 제공한 `firebase.json`과 `firestore.rules`를 저장소 폴더에서 사용해 `firebase deploy --only firestore:rules`로 게시할 수 있습니다.
 
-## 2. config.js 입력
-`config.js`의 firebase 설정을 본인 프로젝트 값으로 교체합니다. 예:
-
-```js
-window.ATLAS_READER_CONFIG = {
-  googleClientId: "기존_GOOGLE_OAUTH_WEB_CLIENT_ID",
-  firebase: {
-    apiKey: "Firebase_Web_API_Key",
-    authDomain: "프로젝트ID.firebaseapp.com",
-    projectId: "프로젝트ID",
-    appId: "Firebase_Web_App_ID",
-    syncNamespace: "MarketAtlas-MyData"
-  }
-};
-```
+## 2. Firebase Console SDK 선택 및 config.js 입력
+- Atlas Board는 GitHub Pages에서 실행하는 정적 HTML/JavaScript 앱입니다. Firebase 등록 화면에서는 **`<script>` 태그 사용**을 선택하십시오. `npm 사용`을 선택하거나 `npm install firebase`를 실행할 필요가 없습니다.
+- `index.html`이 Firebase 호환 SDK를 CDN의 `<script>` 태그로 이미 불러옵니다. Firebase Console에서 보여 주는 `initializeApp(...)` 코드 전체를 별도로 붙여 넣지 마십시오.
+- 현재 전달된 Firebase 웹 앱 설정값은 `config.js`에 반영되어 있습니다. `config.js`를 다시 수정할 필요는 없습니다.
+- Google OAuth 웹 클라이언트 ID는 Firebase 설정과 별개입니다. 기존 Atlas Board에서 입력하던 Google OAuth Client ID를 앱 설정 화면에 입력해야 Google Drive 연결이 가능합니다.
 
 Firebase 웹 설정값은 브라우저에 노출되는 공개 설정입니다. 서비스 계정 키, 비공개 키, OAuth Client Secret은 절대 `config.js` 또는 GitHub에 올리지 마십시오. Firebase API Key에는 HTTP referrer 제한을 설정하고, Firestore 보안 규칙을 반드시 게시하십시오.
 
