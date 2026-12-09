@@ -11,6 +11,7 @@
   const CACHE_TTL_MS = 5 * 60 * 1000; // 캐시는 유지하고 5분마다 원본 변경 여부를 재확인합니다.
   const LOCAL_HANDLE_KEY = 'myDataDirectory';
   const DRIVE_WRITE_PREF_KEY = 'atlasReader.driveWriteEnabled';
+  const DRIVE_ACCOUNT_HINT_KEY = 'atlasReader.driveAccountHint';
   const localClientId = localStorage.getItem('atlasReader.googleClientId') || '';
   const defaultClientId = window.ATLAS_READER_CONFIG?.googleClientId || '';
   state.clientId = localClientId || (defaultClientId.includes('.apps.googleusercontent.com') ? defaultClientId : '');
@@ -203,6 +204,7 @@
       catch (error) { if (!['failed-precondition', 'unimplemented'].includes(error.code)) console.warn('Firestore 오프라인 캐시 활성화:', error); }
       state.firebaseAuth.onAuthStateChanged(async user => {
         state.firebaseUser = user || null;
+        if (user?.email) localStorage.setItem(DRIVE_ACCOUNT_HINT_KEY, user.email);
         if (user) {
           setFirebaseStatus(`Firebase 연결됨 · ${user.email || 'Google 계정'}`);
           $('firebaseSignInBtn').classList.add('hidden'); $('firebaseSignOutBtn').classList.remove('hidden');
@@ -217,6 +219,7 @@
         const redirectResult = await state.firebaseAuth.getRedirectResult();
         if (redirectResult?.user) {
           state.firebaseUser = redirectResult.user;
+          if (redirectResult.user.email) localStorage.setItem(DRIVE_ACCOUNT_HINT_KEY, redirectResult.user.email);
           setFirebaseStatus(`Firebase 연결됨 · ${redirectResult.user.email || 'Google 계정'}`);
           $('firebaseSignInBtn').classList.add('hidden');
           $('firebaseSignOutBtn').classList.remove('hidden');
@@ -501,6 +504,7 @@
     state.tokenClient = google.accounts.oauth2.initTokenClient({
       client_id: state.clientId,
       scope: includeWrite ? DRIVE_WRITE_SCOPE : DRIVE_SCOPE,
+      login_hint: state.firebaseUser?.email || localStorage.getItem(DRIVE_ACCOUNT_HINT_KEY) || undefined,
       callback: async (response) => {
         if (response.error) {
           if (silent && includeWrite) {
@@ -553,7 +557,7 @@
       if (!state.clientId) { $('setupPanel').classList.remove('hidden'); $('clientConfig').classList.remove('hidden'); setMessage('Google Drive 대체 연결을 위해 OAuth 웹 클라이언트 ID를 입력하십시오.', true); return; }
       if (!window.google?.accounts?.oauth2) { $('setupPanel').classList.remove('hidden'); setMessage('Google 인증 라이브러리 로딩을 기다리는 중입니다. 잠시 후 다시 누르십시오.'); return; }
       configureTokenClient();
-      state.tokenClient.requestAccessToken({ prompt: 'select_account' });
+      state.tokenClient.requestAccessToken({ prompt: '' });
     } catch (error) { setMessage(error.message, true); }
   }
   function signOut() {
@@ -1346,7 +1350,7 @@
       else if (route.categoryId) await openCategory(route.ticker, route.categoryId);
     }
     if (state.clientId && window.google?.accounts?.oauth2) {
-      try { configureTokenClient({ silent: true, includeWrite: true }); state.tokenClient.requestAccessToken({ prompt: '' }); } catch (error) { console.info('Silent Drive reconnect unavailable; manual connection remains available.', error); }
+      try { setDriveStatus('자동 연결 확인 중'); configureTokenClient({ silent: true, includeWrite: true }); state.tokenClient.requestAccessToken({ prompt: '' }); } catch (error) { console.info('Silent Drive reconnect unavailable; manual connection remains available.', error); }
     }
   })().catch(error => console.warn('Reader startup:', error));
 
