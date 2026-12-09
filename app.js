@@ -227,29 +227,42 @@
     }
     const provider = new firebase.auth.GoogleAuthProvider();
     provider.setCustomParameters({ prompt: 'select_account' });
-    setFirebaseStatus('Google 로그인 진행 중...');
+    const isMobile = /Android|iPhone|iPad|iPod/i.test(navigator.userAgent);
+    setFirebaseStatus(isMobile ? 'Google 로그인 페이지로 이동 중...' : 'Google 로그인 팝업 여는 중...');
     try {
-      const result = await state.firebaseAuth.signInWithPopup(provider);
-      if (result?.user) {
-        state.firebaseUser = result.user;
-        setFirebaseStatus(`Firebase 연결됨 · ${result.user.email || 'Google 계정'}`);
-        $('firebaseSignInBtn').classList.add('hidden');
-        $('firebaseSignOutBtn').classList.remove('hidden');
-        if (state.currentBoard?.ticker) await watchFirebaseBoard(state.currentBoard.ticker);
-        await updateSyncStatus();
-        showSyncNotice('Firebase 계정 연결이 완료되었습니다.');
-      } else {
-        throw new Error('Google 인증 결과에 사용자 정보가 없습니다.');
+      if (isMobile) {
+        await state.firebaseAuth.signInWithRedirect(provider);
+        return;
       }
+      const result = await state.firebaseAuth.signInWithPopup(provider);
+      if (!result?.user) throw new Error('Google 인증 결과에 사용자 정보가 없습니다.');
+      state.firebaseUser = result.user;
+      setFirebaseStatus(`Firebase 연결됨 · ${result.user.email || 'Google 계정'}`);
+      $('firebaseSignInBtn').classList.add('hidden');
+      $('firebaseSignOutBtn').classList.remove('hidden');
+      if (state.currentBoard?.ticker) await watchFirebaseBoard(state.currentBoard.ticker);
+      await updateSyncStatus();
+      showSyncNotice('Firebase 계정 연결이 완료되었습니다.');
     } catch (error) {
       console.error('Atlas Board Firebase 로그인 오류:', error);
       const code = error?.code || 'unknown';
+      if (!isMobile && ['auth/popup-blocked', 'auth/popup-closed-by-user'].includes(code)) {
+        try {
+          setFirebaseStatus('팝업 로그인 대신 Google 리디렉션 로그인으로 전환합니다...');
+          await state.firebaseAuth.signInWithRedirect(provider);
+          return;
+        } catch (redirectError) {
+          error = redirectError;
+        }
+      }
+      const finalCode = error?.code || 'unknown';
       let hint = error?.message || String(error);
-      if (code === 'auth/popup-blocked') hint = 'Chrome에서 이 사이트의 팝업을 허용한 뒤 다시 시도하십시오.';
-      if (code === 'auth/popup-closed-by-user') hint = 'Google 로그인 창이 인증 완료 전에 닫혔습니다. 다시 시도하십시오.';
-      if (code === 'auth/unauthorized-domain') hint = 'Firebase Authentication의 승인된 도메인에 barearth.github.io가 등록되어 있는지 확인하십시오.';
-      setFirebaseStatus(`Firebase 로그인 실패 · ${code}`, true);
-      showSyncNotice(`Firebase 로그인 실패 (${code}): ${hint}`);
+      if (finalCode === 'auth/popup-blocked') hint = 'Chrome에서 이 사이트의 팝업을 허용한 뒤 다시 시도하십시오.';
+      if (finalCode === 'auth/popup-closed-by-user') hint = 'Google 로그인 창이 인증 완료 전에 닫혔습니다.';
+      if (finalCode === 'auth/unauthorized-domain') hint = 'Firebase Authentication의 승인된 도메인에 barearth.github.io가 등록되어 있는지 확인하십시오.';
+      if (finalCode === 'auth/api-key-not-valid') hint = 'Firebase 웹 앱의 API 키와 배포된 config.js가 일치하는지, 해당 키에서 Identity Toolkit API가 허용되어 있는지 확인해야 합니다.';
+      setFirebaseStatus(`Firebase 로그인 실패 · ${finalCode}`, true);
+      showSyncNotice(`Firebase 로그인 실패 (${finalCode}): ${hint}`);
     }
   }
   async function signOutFirebase() {
