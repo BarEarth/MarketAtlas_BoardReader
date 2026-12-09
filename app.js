@@ -1018,7 +1018,7 @@
         if (requestId !== state.editorOpenToken || !dialog.open) return;
         if (blobs.some(blob => !(blob instanceof Blob) && !(typeof blob === 'string' && blob.startsWith('data:image/')))) throw new Error('기존 사진 원본을 모두 읽지 못했습니다. 사진을 보존하기 위해 편집 화면을 열지 않았습니다.');
         const urls = imageBlobsToUrls(blobs);
-        body.innerHTML = sanitizeRich(post.rich ? post.text : `<div>${String(post.text || '').replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/g,'&gt;').replace(/\\n/g,'<br>')}</div>`);
+        body.innerHTML = sanitizeRich(post.rich ? post.text : `<div>${String(post.text || '').replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/g,'&gt;').replace(/\n/g,'<br>')}</div>`);
         const inline = new Set([...body.querySelectorAll('img[data-image-ref]')].map(img => Number(img.dataset.imageRef)));
         hydrateRichImages(body, urls);
         gallery = await Promise.all(urls.filter((url, i) => url && !inline.has(i)).map(async url => await blobToDataUrl(await (await fetch(url)).blob())));
