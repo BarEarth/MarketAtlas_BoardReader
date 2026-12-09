@@ -421,7 +421,7 @@
     const url = new URL(DRIVE_API + path);
     for (const [key, value] of Object.entries(params)) if (value !== undefined && value !== null) url.searchParams.set(key, value);
     const response = await fetch(url, { headers: { Authorization: `Bearer ${state.token}` }, cache: 'no-store' });
-    if (response.status === 401) { state.token = null; setDriveStatus('인증 만료', false, true); $('signInBtn').classList.remove('hidden'); $('signOutBtn').classList.add('hidden'); throw new Error('Google 인증이 만료되었습니다. Google Drive에 다시 연결하십시오.'); }
+    if (response.status === 401) { state.token = null; state.driveWrite = false; setWriteStatus(); setDriveStatus('인증 만료', false, true); $('signInBtn').classList.remove('hidden'); $('signOutBtn').classList.add('hidden'); throw new Error('Google 인증이 만료되었습니다. Google Drive에 다시 연결하십시오.'); }
     if (!response.ok) {
       let detail = ''; try { detail = (await response.json()).error?.message || ''; } catch {}
       throw new Error(`Google Drive 요청 실패 (${response.status})${detail ? ': ' + detail : ''}`);
@@ -883,11 +883,12 @@
     const hasTarget = !!(state.localHandle || state.token);
     const useLocal = !!state.localHandle && state.source !== 'drive';
     const allowed = hasTarget && (useLocal ? state.localWrite : state.driveWrite);
-    status.textContent = allowed ? `허용됨 · ${useLocal ? '로컬 MyData' : 'Google Drive'}` : (hasTarget ? '허용 안 됨' : '연결 후 허용');
+    status.textContent = allowed ? `앱 허용됨 · ${useLocal ? '로컬 MyData' : 'Google Drive'}` : (hasTarget ? '허용 안 됨' : '연결 후 허용');
     status.classList.toggle('connected', !!allowed);
     status.classList.remove('error');
     allowButton.classList.toggle('hidden', !!allowed);
     allowButton.disabled = !hasTarget;
+    revokeButton.textContent = '허용 해제';
     revokeButton.classList.toggle('hidden', !allowed);
   }
   function disableWriteAccess() {
@@ -895,7 +896,7 @@
     if (useLocal) state.localWrite = false;
     else state.driveWrite = false;
     setWriteStatus();
-    setMessage('이 앱의 편집 허용을 해제했습니다. 저장 대기 중인 데이터는 유지됩니다.');
+    setMessage('이 앱에서 편집을 중지했습니다. 저장 대기 중인 데이터는 유지됩니다.');
   }
   async function enableWriteAccess() {
     if (state.localHandle && state.source !== 'drive') {
