@@ -905,7 +905,7 @@
     const hasTarget = !!(state.localHandle || state.token);
     const useLocal = !!state.localHandle && state.source !== 'drive';
     const allowed = hasTarget && (useLocal ? state.localWrite : state.driveWrite);
-    status.textContent = allowed ? `앱 허용됨 · ${useLocal ? '로컬 MyData' : 'Google Drive'}` : (hasTarget ? '허용 안 됨' : '연결 후 허용');
+    status.textContent = allowed ? `앱 허용됨 · ${useLocal ? '로컬 MyData' : 'Google Drive'}` : (hasTarget ? (localStorage.getItem(DRIVE_WRITE_PREF_KEY) === 'true' ? '다시 허용 필요' : '허용 안 됨') : '연결 후 허용');
     status.classList.toggle('connected', !!allowed);
     status.classList.remove('error');
     allowButton.classList.toggle('hidden', !!allowed);
