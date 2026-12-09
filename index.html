@@ -7,26 +7,36 @@
   <meta name="referrer" content="no-referrer">
   <meta name="theme-color" content="#101820">
   <title>Atlas Board</title>
-  <link rel="stylesheet" href="./styles.css?v=1.4.6">
+  <link rel="stylesheet" href="./styles.css?v=1.4.7">
   <script src="./config.js?v=1.4.5"></script>
   <script src="https://accounts.google.com/gsi/client" async defer></script>
   <script src="https://www.gstatic.com/firebasejs/10.14.1/firebase-app-compat.js" defer></script>
   <script src="https://www.gstatic.com/firebasejs/10.14.1/firebase-auth-compat.js" defer></script>
   <script src="https://www.gstatic.com/firebasejs/10.14.1/firebase-firestore-compat.js" defer></script>
-  <script src="./app.js?v=1.4.5" defer></script>
+  <script src="./app.js?v=1.4.6" defer></script>
 </head>
 <body>
   <header class="topbar">
     <a class="brand" href="./" aria-label="Atlas Board 홈"><span class="brand-mark">A</span><span>ATLAS <b>BOARD</b></span></a>
     <div class="top-actions">
       <button id="themeToggleBtn" class="ghost theme-toggle" type="button" aria-label="라이트 모드로 전환">☀️ 라이트 모드</button>
-      <span id="authState" class="status">연결 전</span>
-      <span id="firebaseState" class="firebase-status" role="status" aria-live="polite">Firebase 연결 전</span>
-      <button id="firebaseSignInBtn" class="secondary" type="button">Firebase 동기화 연결</button>
-      <button id="firebaseSignOutBtn" class="ghost hidden" type="button" aria-label="Firebase 연결 해제">연결 해제</button>
-      <button id="enableWriteBtn" class="secondary hidden" type="button">편집 권한 허용</button>
-      <button id="signInBtn" class="primary">Google Drive 연결</button>
-      <button id="signOutBtn" class="ghost hidden">연결 해제</button>
+      <div class="connection-controls" role="group" aria-label="연결 및 편집 권한">
+        <div class="connection-row">
+          <span class="connection-name">Firebase</span>
+          <span id="firebaseState" class="connection-state" role="status" aria-live="polite">연결 전</span>
+          <div class="connection-actions"><button id="firebaseSignInBtn" class="secondary" type="button">연결</button><button id="firebaseSignOutBtn" class="ghost hidden" type="button" aria-label="Firebase 연결 해제">해제</button></div>
+        </div>
+        <div class="connection-row">
+          <span class="connection-name">Google Drive</span>
+          <span id="authState" class="connection-state">연결 전</span>
+          <div class="connection-actions"><button id="signInBtn" class="primary" type="button">연결</button><button id="signOutBtn" class="ghost hidden" type="button" aria-label="Google Drive 연결 해제">해제</button></div>
+        </div>
+        <div class="connection-row">
+          <span class="connection-name">편집 권한</span>
+          <span id="writeState" class="connection-state">허용 안 됨</span>
+          <div class="connection-actions"><button id="enableWriteBtn" class="secondary" type="button">허용</button><button id="disableWriteBtn" class="ghost hidden" type="button">해제</button></div>
+        </div>
+      </div>
     </div>
   </header>
 
