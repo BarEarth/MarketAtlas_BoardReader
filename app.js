@@ -228,12 +228,11 @@
     const provider = new firebase.auth.GoogleAuthProvider();
     provider.setCustomParameters({ prompt: 'select_account' });
     const isMobile = /Android|iPhone|iPad|iPod/i.test(navigator.userAgent);
-    setFirebaseStatus(isMobile ? 'Google 로그인 페이지로 이동 중...' : 'Google 로그인 팝업 여는 중...');
+    setFirebaseStatus('Google 로그인 창을 여는 중...');
     try {
-      if (isMobile) {
-        await state.firebaseAuth.signInWithRedirect(provider);
-        return;
-      }
+      // GitHub Pages and Firebase authDomain are cross-site. On mobile Chrome,
+      // redirect auth can return without a user when third-party storage is partitioned.
+      // Popup auth avoids that redirect storage path.
       const result = await state.firebaseAuth.signInWithPopup(provider);
       if (!result?.user) throw new Error('Google 인증 결과에 사용자 정보가 없습니다.');
       state.firebaseUser = result.user;
