@@ -519,6 +519,7 @@
         state.token = response.access_token;
         state.tokenExpiry = Date.now() + Number(response.expires_in || 3600) * 1000;
         state.driveWrite = !!includeWrite;
+        if (includeWrite) localStorage.setItem(DRIVE_WRITE_PREF_KEY, 'true');
         setDriveStatus('연결됨', true); setWriteStatus();
         $('signInBtn').classList.add('hidden'); $('signOutBtn').classList.remove('hidden'); $('changeFolderBtn').classList.remove('hidden');
         $('folderPanel').classList.remove('hidden'); $('clientConfig').classList.add('hidden');
@@ -1304,7 +1305,7 @@
       else if (route.categoryId) await openCategory(route.ticker, route.categoryId);
     }
     if (state.clientId && window.google?.accounts?.oauth2) {
-      try { configureTokenClient({ silent: true }); state.tokenClient.requestAccessToken({ prompt: '' }); } catch (error) { console.info('Silent Drive reconnect unavailable; manual connection remains available.', error); }
+      try { configureTokenClient({ silent: true, includeWrite: true }); state.tokenClient.requestAccessToken({ prompt: '' }); } catch (error) { console.info('Silent Drive reconnect unavailable; manual connection remains available.', error); }
     }
   })().catch(error => console.warn('Reader startup:', error));
 
