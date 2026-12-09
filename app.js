@@ -10,6 +10,7 @@
   sessionStorage.setItem('atlasBoard.tabId', state.tabId);
   const CACHE_TTL_MS = 5 * 60 * 1000; // 캐시는 유지하고 5분마다 원본 변경 여부를 재확인합니다.
   const LOCAL_HANDLE_KEY = 'myDataDirectory';
+  const DRIVE_WRITE_PREF_KEY = 'atlasReader.driveWriteEnabled';
   const localClientId = localStorage.getItem('atlasReader.googleClientId') || '';
   const defaultClientId = window.ATLAS_READER_CONFIG?.googleClientId || '';
   state.clientId = localClientId || (defaultClientId.includes('.apps.googleusercontent.com') ? defaultClientId : '');
@@ -494,21 +495,35 @@
       setMessage(`MyData 폴더 ${folders.length}개를 찾았습니다. Market Atlas에서 사용하는 폴더를 선택하십시오.`);
     } catch (error) { setMessage(error.message, true); }
   }
-  function configureTokenClient() {
+  function configureTokenClient({ silent = false, includeWrite = localStorage.getItem(DRIVE_WRITE_PREF_KEY) === 'true' } = {}) {
     if (!window.google?.accounts?.oauth2) throw new Error('Google 인증 라이브러리를 불러오지 못했습니다. 인터넷 연결 또는 브라우저 설정을 확인하십시오.');
     if (!state.clientId) throw new Error('Google OAuth 웹 클라이언트 ID를 먼저 입력하십시오.');
     state.tokenClient = google.accounts.oauth2.initTokenClient({
       client_id: state.clientId,
-      scope: DRIVE_SCOPE,
+      scope: includeWrite ? DRIVE_WRITE_SCOPE : DRIVE_SCOPE,
       callback: async (response) => {
-        if (response.error) { setMessage(`Google 인증 실패: ${response.error}`, true); return; }
+        if (response.error) {
+          if (silent && includeWrite) {
+            configureTokenClient({ silent: true, includeWrite: false });
+            state.tokenClient.requestAccessToken({ prompt: '' });
+            return;
+          }
+          if (silent) {
+            setDriveStatus('다시 연결 필요', false, true);
+            $('signInBtn').classList.remove('hidden'); $('signOutBtn').classList.add('hidden');
+            state.driveWrite = false; setWriteStatus();
+            return;
+          }
+          setMessage(`Google 인증 실패: ${response.error}`, true); return;
+        }
         state.token = response.access_token;
         state.tokenExpiry = Date.now() + Number(response.expires_in || 3600) * 1000;
+        state.driveWrite = !!includeWrite;
         setDriveStatus('연결됨', true); setWriteStatus();
         $('signInBtn').classList.add('hidden'); $('signOutBtn').classList.remove('hidden'); $('changeFolderBtn').classList.remove('hidden');
         $('folderPanel').classList.remove('hidden'); $('clientConfig').classList.add('hidden');
         $('setupPanel').classList.remove('hidden'); $('readerPanel').classList.remove('hidden');
-        setMessage('Google Drive 읽기 연결이 완료되었습니다. 저장하려면 편집 권한을 별도로 허용하십시오.');
+        setMessage(state.driveWrite ? 'Google Drive 및 편집 권한 연결을 복구했습니다.' : 'Google Drive 연결을 복구했습니다.');
         if (state.myDataId) {
           try {
             const meta = await driveRequest(`/files/${encodeURIComponent(state.myDataId)}`, { fields: 'id,name,mimeType' });
@@ -520,7 +535,14 @@
             if (route.ticker && route.postId) await openPost(route.ticker, route.postId, { fromCategory: route.fromCategory });
             else if (route.ticker && route.categoryId) await openCategory(route.ticker, route.categoryId);
             else $('manualOpen').classList.remove('hidden');
-          } catch (error) { state.myDataId = ''; localStorage.removeItem('atlasReader.myDataFolderId'); setMessage(error.message, true); }
+          } catch (error) {
+            // Keep the remembered folder choice on transient failures so a shared post link
+            // does not force the user to select the same MyData folder again.
+            setMessage(`저장된 MyData 폴더 확인에 실패했습니다. 다시 연결하거나 폴더를 확인하십시오: ${error.message}`, true);
+          }
+        } else {
+          $('manualOpen').classList.remove('hidden');
+          setMessage('Google Drive가 연결되었습니다. MyData 폴더를 선택하면 게시글을 열 수 있습니다.');
         }
       }
     });
@@ -535,7 +557,7 @@
   }
   function signOut() {
     if (state.token && window.google?.accounts?.oauth2?.revoke) google.accounts.oauth2.revoke(state.token, () => {});
-    state.token = null; state.tokenClient = null; state.driveWrite = false; if (state.localHandle) state.source = 'local'; else state.source = ''; releaseObjectUrls(); setWriteStatus();
+    state.token = null; state.tokenClient = null; state.driveWrite = false; localStorage.removeItem(DRIVE_WRITE_PREF_KEY); if (state.localHandle) state.source = 'local'; else state.source = ''; releaseObjectUrls(); setWriteStatus();
     setDriveStatus('연결 전'); $('signInBtn').classList.remove('hidden'); $('signOutBtn').classList.add('hidden'); $('changeFolderBtn').classList.add('hidden');
     $('clientConfig').classList.remove('hidden'); $('folderPanel').classList.add('hidden');
     $('setupPanel').classList.remove('hidden'); $('categoryView').classList.add('hidden'); setMessage('Google Drive 연결이 해제되었습니다. 로컬 MyData 연결과 캐시는 유지됩니다.');
@@ -894,7 +916,7 @@
   function disableWriteAccess() {
     const useLocal = !!state.localHandle && state.source !== 'drive';
     if (useLocal) state.localWrite = false;
-    else state.driveWrite = false;
+    else { state.driveWrite = false; localStorage.removeItem(DRIVE_WRITE_PREF_KEY); }
     setWriteStatus();
     setMessage('이 앱에서 편집을 중지했습니다. 저장 대기 중인 데이터는 유지됩니다.');
   }
@@ -915,7 +937,7 @@
         callback: response => {
           if (response.error) { setMessage(`Google 편집 권한 승인 실패: ${response.error}`, true); return; }
           state.token = response.access_token; state.tokenExpiry = Date.now() + Number(response.expires_in || 3600) * 1000;
-          state.driveWrite = true; setWriteStatus();
+          state.driveWrite = true; localStorage.setItem(DRIVE_WRITE_PREF_KEY, 'true'); setWriteStatus();
           setMessage('Google Drive 편집 권한이 승인되었습니다. 기존 MyData 게시글 저장을 사용할 수 있습니다.');
           flushDriveOutbox();
         }
@@ -1281,8 +1303,8 @@
       if (route.postId) await openPost(route.ticker, route.postId, { fromCategory: route.fromCategory });
       else if (route.categoryId) await openCategory(route.ticker, route.categoryId);
     }
-    if (permission !== 'granted' && state.clientId && state.myDataId && window.google?.accounts?.oauth2) {
-      try { configureTokenClient(); state.tokenClient.requestAccessToken({ prompt: '' }); } catch (error) { console.info('Silent Drive reconnect unavailable; manual connection remains available.', error); }
+    if (state.clientId && window.google?.accounts?.oauth2) {
+      try { configureTokenClient({ silent: true }); state.tokenClient.requestAccessToken({ prompt: '' }); } catch (error) { console.info('Silent Drive reconnect unavailable; manual connection remains available.', error); }
     }
   })().catch(error => console.warn('Reader startup:', error));
 
