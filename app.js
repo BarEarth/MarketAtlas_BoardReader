@@ -90,7 +90,9 @@
   }
   function setFirebaseStatus(text, error = false) {
     const node = $('firebaseState'); if (!node) return;
-    node.textContent = text; node.classList.toggle('error', !!error);
+    node.textContent = text;
+    node.classList.toggle('error', !!error);
+    node.classList.toggle('connected', /^Firebase 연결됨(?:\\s|$)/.test(text));
   }
   async function updateSyncStatus() {
     const node = $('syncStatus'); if (!node) return;
