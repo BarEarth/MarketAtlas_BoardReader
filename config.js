@@ -5,7 +5,7 @@
 window.ATLAS_READER_CONFIG = {
   googleClientId: "PASTE_YOUR_GOOGLE_OAUTH_WEB_CLIENT_ID_HERE",
   firebase: {
-    apiKey: "AIzaSyBrn_RRXIlc-FKSY0besdkJb7TJk8o-zJo",
+    apiKey: "AIzaSyDkHpCGqydV-IzpZ5S501fCyh4ckxDh4CM",
     authDomain: "marketatlas-d9d19.firebaseapp.com",
     projectId: "marketatlas-d9d19",
     storageBucket: "marketatlas-d9d19.firebasestorage.app",
