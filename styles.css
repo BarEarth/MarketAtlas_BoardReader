@@ -31,3 +31,5 @@
 
 /* Atlas Board 1.4.0: Firebase sync status and offline outbox */
 .sync-notice{display:flex;align-items:center;justify-content:space-between;gap:12px;margin:0 0 18px;padding:12px 14px;border:1px solid var(--notice-border);border-radius:11px;background:var(--notice-bg);color:var(--notice-text);font-size:12px}.sync-notice button{flex:0 0 auto;font-size:11px;padding:8px 10px}.status.error{color:var(--red)}@media(max-width:650px){.topbar{height:auto;min-height:60px;padding-top:8px;padding-bottom:8px;align-items:flex-start}.top-actions{justify-content:flex-end;flex-wrap:wrap;max-width:72%}.top-actions button{font-size:10px;padding:7px 8px}.sync-notice{align-items:stretch;flex-direction:column}.sync-notice button{width:100%}}
+
+@media(max-width:480px){.topbar{height:auto;min-height:0;flex-direction:column;align-items:stretch;gap:8px;padding:8px 12px}.brand{min-height:34px}.top-actions{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));width:100%;max-width:none;gap:6px}.top-actions button{width:100%;min-height:42px;padding:9px 6px;font-size:12px;line-height:1.2;white-space:normal}}
