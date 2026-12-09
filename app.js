@@ -94,6 +94,12 @@
     node.classList.toggle('error', !!error);
     node.classList.toggle('connected', /^Firebase 연결됨(?:\s|$)/.test(text));
   }
+  function setDriveStatus(text, connected = false, error = false) {
+    const node = $('authState'); if (!node) return;
+    node.textContent = text;
+    node.classList.toggle('connected', !!connected);
+    node.classList.toggle('error', !!error);
+  }
   async function updateSyncStatus() {
     const node = $('syncStatus'); if (!node) return;
     let pending = 0, conflicts = 0;
@@ -317,7 +323,7 @@
   function cacheKeyPost(ticker, postId) { return `post:${activeCacheNamespace()}:${String(ticker).toUpperCase()}:${postId}`; }
   function cacheKeyBoard(ticker) { return `board:${activeCacheNamespace()}:${String(ticker).toUpperCase()}`; }
   async function saveLocalHandle(handle) {
-    state.localHandle = handle; state.source = 'local'; state.localWrite = false; $('changeLocalBtn').classList.remove('hidden'); $('authState').textContent = '로컬 연결'; setWriteStatus();
+    state.localHandle = handle; state.source = 'local'; state.localWrite = false; $('changeLocalBtn').classList.remove('hidden');  setWriteStatus();
     state.cacheNamespace = 'local:' + (crypto.randomUUID ? crypto.randomUUID() : `${Date.now()}-${Math.random().toString(16).slice(2)}`);
     await dbPut('settings', { key: LOCAL_HANDLE_KEY, handle, cacheNamespace: state.cacheNamespace });
     $('localFolderStatus').textContent = `로컬 MyData 연결됨 · ${handle.name}`; $('sourceLabel').textContent = `로컬 MyData · ${handle.name}`;
@@ -415,7 +421,7 @@
     const url = new URL(DRIVE_API + path);
     for (const [key, value] of Object.entries(params)) if (value !== undefined && value !== null) url.searchParams.set(key, value);
     const response = await fetch(url, { headers: { Authorization: `Bearer ${state.token}` }, cache: 'no-store' });
-    if (response.status === 401) { state.token = null; $('authState').textContent = '인증 만료'; $('signInBtn').classList.remove('hidden'); $('signOutBtn').classList.add('hidden'); throw new Error('Google 인증이 만료되었습니다. Google Drive에 다시 연결하십시오.'); }
+    if (response.status === 401) { state.token = null; setDriveStatus('인증 만료', false, true); $('signInBtn').classList.remove('hidden'); $('signOutBtn').classList.add('hidden'); throw new Error('Google 인증이 만료되었습니다. Google Drive에 다시 연결하십시오.'); }
     if (!response.ok) {
       let detail = ''; try { detail = (await response.json()).error?.message || ''; } catch {}
       throw new Error(`Google Drive 요청 실패 (${response.status})${detail ? ': ' + detail : ''}`);
@@ -498,7 +504,7 @@
         if (response.error) { setMessage(`Google 인증 실패: ${response.error}`, true); return; }
         state.token = response.access_token;
         state.tokenExpiry = Date.now() + Number(response.expires_in || 3600) * 1000;
-        $('authState').textContent = 'Drive 연결됨'; setWriteStatus();
+        setDriveStatus('연결됨', true); setWriteStatus();
         $('signInBtn').classList.add('hidden'); $('signOutBtn').classList.remove('hidden'); $('changeFolderBtn').classList.remove('hidden');
         $('folderPanel').classList.remove('hidden'); $('clientConfig').classList.add('hidden');
         $('setupPanel').classList.remove('hidden'); $('readerPanel').classList.remove('hidden');
@@ -530,7 +536,7 @@
   function signOut() {
     if (state.token && window.google?.accounts?.oauth2?.revoke) google.accounts.oauth2.revoke(state.token, () => {});
     state.token = null; state.tokenClient = null; state.driveWrite = false; if (state.localHandle) state.source = 'local'; else state.source = ''; releaseObjectUrls(); setWriteStatus();
-    $('authState').textContent = state.localHandle ? '로컬 우선' : '연결 전'; $('signInBtn').classList.remove('hidden'); $('signOutBtn').classList.add('hidden'); $('changeFolderBtn').classList.add('hidden');
+    setDriveStatus('연결 전'); $('signInBtn').classList.remove('hidden'); $('signOutBtn').classList.add('hidden'); $('changeFolderBtn').classList.add('hidden');
     $('clientConfig').classList.remove('hidden'); $('folderPanel').classList.add('hidden');
     $('setupPanel').classList.remove('hidden'); $('categoryView').classList.add('hidden'); setMessage('Google Drive 연결이 해제되었습니다. 로컬 MyData 연결과 캐시는 유지됩니다.');
   }
@@ -871,12 +877,25 @@
   }
   function makeId() { return (crypto.randomUUID ? crypto.randomUUID().replace(/-/g, '') : Math.random().toString(36).slice(2) + Date.now().toString(36)).slice(0, 14); }
   function setWriteStatus() {
-    const button = $('enableWriteBtn');
-    if (!state.localHandle && !state.token) { button.classList.add('hidden'); return; }
+    const allowButton = $('enableWriteBtn');
+    const revokeButton = $('disableWriteBtn');
+    const status = $('writeState');
+    const hasTarget = !!(state.localHandle || state.token);
     const useLocal = !!state.localHandle && state.source !== 'drive';
-    const allowed = useLocal ? state.localWrite : state.driveWrite;
-    button.textContent = allowed ? (useLocal ? '로컬 편집 권한 허용됨' : 'Drive 편집 권한 허용됨') : '편집 권한 허용';
-    button.classList.remove('hidden'); button.disabled = !!allowed;
+    const allowed = hasTarget && (useLocal ? state.localWrite : state.driveWrite);
+    status.textContent = allowed ? `허용됨 · ${useLocal ? '로컬 MyData' : 'Google Drive'}` : (hasTarget ? '허용 안 됨' : '연결 후 허용');
+    status.classList.toggle('connected', !!allowed);
+    status.classList.remove('error');
+    allowButton.classList.toggle('hidden', !!allowed);
+    allowButton.disabled = !hasTarget;
+    revokeButton.classList.toggle('hidden', !allowed);
+  }
+  function disableWriteAccess() {
+    const useLocal = !!state.localHandle && state.source !== 'drive';
+    if (useLocal) state.localWrite = false;
+    else state.driveWrite = false;
+    setWriteStatus();
+    setMessage('이 앱의 편집 허용을 해제했습니다. 저장 대기 중인 데이터는 유지됩니다.');
   }
   async function enableWriteAccess() {
     if (state.localHandle && state.source !== 'drive') {
@@ -895,7 +914,7 @@
         callback: response => {
           if (response.error) { setMessage(`Google 편집 권한 승인 실패: ${response.error}`, true); return; }
           state.token = response.access_token; state.tokenExpiry = Date.now() + Number(response.expires_in || 3600) * 1000;
-          state.driveWrite = true; $('authState').textContent = 'Drive 편집 연결됨'; setWriteStatus();
+          state.driveWrite = true; setWriteStatus();
           setMessage('Google Drive 편집 권한이 승인되었습니다. 기존 MyData 게시글 저장을 사용할 수 있습니다.');
           flushDriveOutbox();
         }
@@ -1227,7 +1246,7 @@
   $('clearCacheBtn').onclick = async () => { if (!window.confirm('이 브라우저에 저장된 게시글과 이미지 캐시를 모두 삭제하시겠습니까? 원본 Google Drive와 MyData 파일은 삭제되지 않습니다.')) return; await dbClear('cache'); await updateCacheStatus(); setMessage('브라우저 캐시를 삭제했습니다. 원본 파일은 그대로 유지됩니다.'); };
   const route = parseRoute(); if (route.ticker) $('tickerInput').value = route.ticker; if (route.postId) $('postIdInput').value = route.postId;
   if (state.clientId) $('clientIdInput').value = state.clientId;
-  $('authState').textContent = '연결 전';
+  setDriveStatus('연결 전');
   // 데스크톱에서는 폴더 선택 API 감지 결과와 관계없이 로컬 연결 영역을 표시합니다.
   // API 미지원 시 버튼 클릭 단계에서 이유를 안내합니다. 모바일은 Drive를 기본 경로로 사용합니다.
   const isMobileDevice = /Android|iPhone|iPad|iPod/i.test(navigator.userAgent);
@@ -1247,7 +1266,7 @@
     const permission = await restoreLocalHandle();
     setWriteStatus();
     if (permission === 'granted') {
-      $('changeLocalBtn').classList.remove('hidden'); $('authState').textContent = '로컬 연결';
+      $('changeLocalBtn').classList.remove('hidden'); 
       $('localState').textContent = `로컬 MyData 사용 가능 · ${state.localHandle.name}`;
       if (route.ticker) { activateReader('저장된 로컬 MyData 폴더를 확인했습니다.'); await openCurrentRoute(); }
       else { activateReader('저장된 로컬 MyData 폴더를 확인했습니다.'); $('manualOpen').classList.remove('hidden'); }
