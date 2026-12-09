@@ -1214,6 +1214,7 @@
   }
 
   $('enableWriteBtn').onclick = enableWriteAccess;
+  $('disableWriteBtn').onclick = disableWriteAccess;
   $('firebaseSignInBtn').onclick = signInFirebase;
   $('exportConflictBtn').onclick = exportConflictQueue;
   $('firebaseSignOutBtn').onclick = signOutFirebase;
