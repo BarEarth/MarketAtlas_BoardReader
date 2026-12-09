@@ -6,7 +6,7 @@
   const FOLDER_MIME = 'application/vnd.google-apps.folder';
   const $ = (id) => document.getElementById(id);
   function makeTabId() { return 'tab-' + Date.now().toString(36) + '-' + Math.random().toString(36).slice(2, 10); }
-  const state = { token: null, tokenClient: null, tokenExpiry: 0, clientId: '', myDataId: '', objectUrls: [], categoryContext: null, localHandle: null, source: '', dbPromise: null, cacheNamespace: '', driveWrite: false, localWrite: false, currentBoard: null, currentPost: null, editorPost: null, editorGallery: [], lightboxItems: [], lightboxIndex: 0, lightboxScale: 1, lightboxX: 0, lightboxY: 0, lightboxPointers: new Map(), firebaseApp: null, firebaseAuth: null, firestore: null, firebaseUser: null, syncUnsub: null, watchedBoardKey: '', tabId: sessionStorage.getItem('atlasBoard.tabId') || (crypto.randomUUID ? crypto.randomUUID() : makeTabId()), lastRemoteChangeId: '', flushingOutbox: false };
+  const state = { token: null, tokenClient: null, tokenExpiry: 0, clientId: '', myDataId: '', objectUrls: [], categoryContext: null, localHandle: null, source: '', dbPromise: null, cacheNamespace: '', driveWrite: false, localWrite: false, currentBoard: null, currentPost: null, editorPost: null, editorOpenToken: 0, editorGallery: [], lightboxItems: [], lightboxIndex: 0, lightboxScale: 1, lightboxX: 0, lightboxY: 0, lightboxPointers: new Map(), firebaseApp: null, firebaseAuth: null, firestore: null, firebaseUser: null, syncUnsub: null, watchedBoardKey: '', tabId: sessionStorage.getItem('atlasBoard.tabId') || (crypto.randomUUID ? crypto.randomUUID() : makeTabId()), lastRemoteChangeId: '', flushingOutbox: false };
   sessionStorage.setItem('atlasBoard.tabId', state.tabId);
   const CACHE_TTL_MS = 5 * 60 * 1000; // 캐시는 유지하고 5분마다 원본 변경 여부를 재확인합니다.
   const LOCAL_HANDLE_KEY = 'myDataDirectory';
@@ -984,30 +984,65 @@
     });
   }
   async function openEditor(postId, ticker, boardDoc, boardFolderName, source = state.source) {
+    if (!(state.localWrite || state.driveWrite)) { setMessage('게시글을 작성하거나 수정하려면 먼저 상단의 편집 권한 허용을 누르십시오.', true); return; }
+    const requestId = ++state.editorOpenToken;
+    const dialog = $('editorDialog');
+    const body = $('editorBody');
+    const setLoading = loading => {
+      $('editorTitle').disabled = loading;
+      $('editorCategory').disabled = loading;
+      body.contentEditable = loading ? 'false' : 'true';
+      $('editorImageBtn').disabled = loading;
+      $('editorLinkBtn').disabled = loading;
+      document.querySelectorAll('.editor-toolbar [data-command]').forEach(button => { button.disabled = loading; });
+      $('saveEditorBtn').disabled = loading;
+    };
     try {
-      if (!(state.localWrite || state.driveWrite)) { setMessage('게시글을 작성하거나 수정하려면 먼저 상단의 편집 권한 허용을 누르십시오.', true); return; }
       let post, gallery = [];
+      $('editorHeading').textContent = postId ? '게시글 수정' : '새 게시글 작성';
+      $('editorStatus').textContent = postId ? '게시글과 사진을 불러오는 중입니다.' : '작성 창을 준비하고 있습니다.';
+      setLoading(true);
+      if (!dialog.open) dialog.showModal();
+
       if (postId) {
-        const loaded = await loadPostData(ticker, postId); boardDoc = loaded.boardDoc; boardFolderName = loaded.boardFolderName; source = loaded.source; post = structuredClone(loaded.post);
-        const blobs = await loadImageBlobs(loaded.post, loaded);
+        const cached = await cacheGet(cacheKeyPost(ticker, postId));
+        let loaded;
+        if (cached?.post && cached?.boardDoc) {
+          loaded = { post: cached.post, boardDoc: cached.boardDoc, boardFolderName: cached.boardFolderName, source: cached.source || source };
+        } else {
+          loaded = await loadPostData(ticker, postId);
+        }
+        if (requestId !== state.editorOpenToken || !dialog.open) return;
+        boardDoc = loaded.boardDoc; boardFolderName = loaded.boardFolderName; source = loaded.source; post = structuredClone(loaded.post);
+        const blobs = cached?.post && cached?.boardDoc ? (cached.images || []) : await loadImageBlobs(loaded.post, loaded);
+        if (requestId !== state.editorOpenToken || !dialog.open) return;
         if (blobs.some(blob => !(blob instanceof Blob) && !(typeof blob === 'string' && blob.startsWith('data:image/')))) throw new Error('기존 사진 원본을 모두 읽지 못했습니다. 사진을 보존하기 위해 편집 화면을 열지 않았습니다.');
         const urls = imageBlobsToUrls(blobs);
-        const body = $('editorBody'); body.innerHTML = sanitizeRich(post.rich ? post.text : `<div>${String(post.text || '').replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/g,'&gt;').replace(/\n/g,'<br>')}</div>`);
+        body.innerHTML = sanitizeRich(post.rich ? post.text : `<div>${String(post.text || '').replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/g,'&gt;').replace(/\\n/g,'<br>')}</div>`);
         const inline = new Set([...body.querySelectorAll('img[data-image-ref]')].map(img => Number(img.dataset.imageRef)));
         hydrateRichImages(body, urls);
-        gallery = urls.filter((url, i) => url && !inline.has(i)).map(async url => await blobToDataUrl(await (await fetch(url)).blob()));
-        gallery = await Promise.all(gallery);
-        $('editorHeading').textContent = '게시글 수정';
+        gallery = await Promise.all(urls.filter((url, i) => url && !inline.has(i)).map(async url => await blobToDataUrl(await (await fetch(url)).blob())));
       } else {
-        const freshBoard = await loadBoardData(ticker); boardDoc = freshBoard.boardDoc; boardFolderName = freshBoard.boardFolderName; source = freshBoard.source;
+        // Rendering the post already loaded this board document; reuse it instead of fetching it again.
+        if (!boardDoc) {
+          const cachedBoard = await cacheGet(cacheKeyBoard(ticker));
+          if (cachedBoard?.boardDoc) {
+            boardDoc = cachedBoard.boardDoc; boardFolderName = cachedBoard.boardFolderName; source = cachedBoard.source || source;
+          } else {
+            const freshBoard = await loadBoardData(ticker);
+            boardDoc = freshBoard.boardDoc; boardFolderName = freshBoard.boardFolderName; source = freshBoard.source;
+          }
+        }
+        if (requestId !== state.editorOpenToken || !dialog.open) return;
         const categories = boardDoc?.state?.categories || [];
         const selected = state.categoryContext?.categoryId;
         const category = selected && categories.some(item => item.id === selected) ? selected : (categories.find(item => !item.parent)?.id || categories[0]?.id || '');
         post = { id: makeId(), created: Date.now(), comments: [], title: '', text: '', rich: true, bodyWidth: 1000, cat: category, emoji: '📝', images: [], attachments: [] };
-        $('editorBody').innerHTML = ''; $('editorHeading').textContent = '새 게시글 작성';
+        body.innerHTML = '';
       }
       if (source === 'local' && !state.localWrite) throw new Error('로컬 MyData에서 편집하려면 먼저 로컬 readwrite 권한을 허용하십시오.');
       if (source === 'drive' && !state.driveWrite) throw new Error('Google Drive에서 편집하려면 먼저 Drive 편집 권한을 허용하십시오.');
+      if (requestId !== state.editorOpenToken || !dialog.open) return;
       state.editorPost = { post, ticker, boardDoc, boardFolderName, source };
       $('editorTitle').value = post.title || '';
       const select = $('editorCategory'); select.replaceChildren();
@@ -1016,9 +1051,15 @@
       }
       if (post.cat) select.value = post.cat;
       editorSetGallery(gallery);
-      $('editorStatus').textContent = state.localWrite ? '로컬 MyData에 저장합니다.' : 'Google Drive에 저장합니다.';
-      $('editorDialog').showModal();
-    } catch (error) { setMessage(error.message || String(error), true); }
+      setLoading(false);
+      $('editorStatus').textContent = source === 'local' ? '로컬 MyData에 저장합니다.' : 'Google Drive에 저장합니다.';
+    } catch (error) {
+      if (requestId === state.editorOpenToken) {
+        setLoading(false);
+        if (dialog.open) dialog.close();
+        setMessage(error.message || String(error), true);
+      }
+    }
   }
   async function editorImagesToPost() {
     const clone = $('editorBody').cloneNode(true); const images = [];
