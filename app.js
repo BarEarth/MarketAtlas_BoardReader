@@ -549,7 +549,8 @@
             $('sourceLabel').textContent = `Google Drive · ${meta.name}`;
             $('setupPanel').classList.add('hidden'); $('readerPanel').classList.remove('hidden');
             const route = parseRoute();
-            if (route.ticker && route.postId) await openPost(route.ticker, route.postId, { fromCategory: route.fromCategory });
+            if (route.view === 'all') await showAllPosts(false);
+            else if (route.ticker && route.postId) await openPost(route.ticker, route.postId, { fromCategory: route.fromCategory, fromAggregate: route.fromAggregate === '1' });
             else if (route.ticker && route.categoryId) await openCategory(route.ticker, route.categoryId);
             else $('manualOpen').classList.remove('hidden');
           } catch (error) {
@@ -558,8 +559,14 @@
             setMessage(`저장된 MyData 폴더 확인에 실패했습니다. 다시 연결하거나 폴더를 확인하십시오: ${error.message}`, true);
           }
         } else {
-          $('manualOpen').classList.remove('hidden');
-          setMessage('Google Drive가 연결되었습니다. MyData 폴더를 선택하면 게시글을 열 수 있습니다.');
+          const route = parseRoute();
+          if (route.view === 'all') {
+            $('setupPanel').classList.remove('hidden'); $('folderPanel').classList.remove('hidden');
+            await showMyDataChoices();
+          } else {
+            $('manualOpen').classList.remove('hidden');
+            setMessage('Google Drive가 연결되었습니다. MyData 폴더를 선택하면 게시글을 열 수 있습니다.');
+          }
         }
       }
     });
@@ -1505,7 +1512,20 @@
   }
 
   $('mobileMenuToggle').onclick = () => setDrawerOpen(true);
-  $('navAllPosts').onclick = () => showAllPosts();
+  $('navAllPosts').onclick = () => {
+    setReaderRoute({ view: 'all' }, true);
+    if (!state.localHandle && !state.token && state.clientId && window.google?.accounts?.oauth2) {
+      void showAllPosts(false);
+      signIn();
+      return;
+    }
+    if (!state.localHandle && state.token && !state.myDataId) {
+      $('setupPanel').classList.remove('hidden'); $('folderPanel').classList.remove('hidden');
+      void showMyDataChoices();
+      return;
+    }
+    void showAllPosts(false);
+  };
   $('allPostsSearch').oninput = renderAggregatePosts;
   $('allPostsStart').onchange = renderAggregatePosts;
   $('allPostsEnd').onchange = renderAggregatePosts;
