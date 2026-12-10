@@ -926,7 +926,8 @@
   async function showAllPosts(updateRoute = true) {
     const previousBoards = [...state.aggregateBoards];
     const previousSelected = new Set(state.aggregateSelected);
-    activateReader();
+    if (state.localHandle || (state.token && state.myDataId) || state.aggregateRows.length) activateReader();
+    else $('readerPanel').classList.remove('hidden');
     state.aggregateView = true; state.categoryContext = null;
     $('loading').classList.add('hidden'); $('errorPanel').classList.add('hidden'); $('manualOpen').classList.add('hidden');
     $('categoryView').classList.add('hidden'); $('postView').classList.add('hidden'); $('allPostsView').classList.remove('hidden');
