@@ -119,3 +119,58 @@
  .post-search-wrap{position:sticky;top:55px;z-index:5;padding:7px 0;background:var(--bg)}
 }
 @media(prefers-reduced-motion:reduce){.mobile-drawer{transition:none}}
+
+/* All-board overview and sidebar organization */
+.brand{gap:0}
+.drawer-data-section{display:grid;gap:9px;margin-top:auto;padding-top:12px;border-top:1px solid var(--line)}
+.drawer-data-tools{display:grid;gap:8px}
+.drawer-data-tools>.eyebrow{font-size:.63rem}
+.drawer-data-tools .source-label{overflow-wrap:anywhere}
+.drawer-data-tools .reader-tools{display:grid;grid-template-columns:1fr 1fr;gap:6px;justify-content:stretch}
+.drawer-data-tools .cache-status{grid-column:span 2}
+.drawer-data-tools .reader-tools button{padding:7px 8px;font-size:.72rem}
+.drawer-footer{margin-top:0}
+#changeLocalBtn,#changeFolderBtn{width:100%;text-align:left}
+.all-posts-view{margin:0 0 26px}
+.all-posts-head{padding:14px 0 12px}
+.all-posts-head h1{margin:0 0 4px;font-size:clamp(24px,3vw,32px);line-height:1.25}
+.all-posts-layout{display:grid;grid-template-columns:minmax(175px,220px) minmax(0,1fr);gap:18px;align-items:start}
+.all-posts-board-filter{position:sticky;top:74px;padding:12px;border:1px solid var(--line);border-radius:13px;background:var(--panel)}
+.all-posts-board-filter h2{margin:0 0 9px;font-size:.85rem}
+.all-posts-board-list{display:grid;gap:6px;max-height:58vh;overflow:auto}
+.all-posts-board-choice{display:grid;grid-template-columns:18px 1fr auto;align-items:center;gap:7px;min-height:38px;padding:6px 8px;border-radius:9px;background:var(--panel2);color:var(--blue);font-size:.85rem;font-weight:700}
+.all-posts-board-choice input{width:16px;height:16px;margin:0;accent-color:var(--blue)}
+.all-posts-board-choice small{color:var(--muted);font-size:.7rem;font-weight:500}
+.all-posts-results{min-width:0}
+.all-posts-results .post-search-wrap{display:block;margin-bottom:12px}
+.all-posts-results .post-search-wrap input{min-height:42px}
+.date-filter-row{display:flex;align-items:end;flex-wrap:wrap;gap:8px;margin:0 0 14px;color:var(--muted);font-size:.75rem}
+.date-filter-row label{display:grid;gap:3px}
+.date-filter-row input{min-height:36px;padding:5px 8px}
+.date-filter-row button{min-height:36px;padding:7px 10px}
+.date-filter-row small{align-self:center;font-size:.68rem}
+.all-posts-list{display:grid;gap:0;overflow:hidden;border:1px solid var(--line);border-radius:13px;background:var(--panel)}
+.aggregate-post-row{display:flex;width:100%;flex-direction:column;align-items:flex-start;gap:5px;padding:13px 16px;border-bottom:1px solid var(--line);border-radius:0;background:transparent;color:var(--fg);text-align:left}
+.aggregate-post-row:last-child{border-bottom:0}
+.aggregate-post-row:hover{background:var(--panel2)}
+.aggregate-post-row strong{font-size:.93rem;line-height:1.4}
+.aggregate-post-row .category-post-meta{font-size:.72rem}
+.aggregate-post-row .category-post-preview{display:-webkit-box;overflow:hidden;-webkit-box-orient:vertical;-webkit-line-clamp:2;color:var(--muted);font-size:.78rem}
+@media(max-width:700px){
+ .all-posts-layout{grid-template-columns:minmax(0,1fr);gap:10px}
+ .all-posts-board-filter{position:static;padding:9px 0;border:0;background:transparent}
+ .all-posts-board-filter h2{margin:0 0 7px}
+ .all-posts-board-list{display:flex;gap:7px;max-height:none;overflow-x:auto;overflow-y:hidden;padding:0 0 5px;scrollbar-width:thin}
+ .all-posts-board-choice{display:flex;flex:none;gap:6px;min-height:37px;padding:7px 9px;border:1px solid var(--line)}
+ .all-posts-board-choice small{white-space:nowrap}
+ .date-filter-row{display:grid;grid-template-columns:minmax(0,1fr) auto minmax(0,1fr);gap:7px}
+ .date-filter-row label{min-width:0}
+ .date-filter-row input{width:100%;min-width:0;font-size:.78rem}
+ .date-filter-row>span{align-self:end;padding-bottom:8px}
+ .date-filter-row button{grid-column:1/2}
+ .date-filter-row small{grid-column:2/4;align-self:center}
+ .aggregate-post-row{padding:12px}
+ .drawer-data-section{margin-top:10px}
+ .drawer-data-tools .reader-tools{grid-template-columns:1fr 1fr}
+ #drawerChooseLocalBtn,#changeLocalBtn{display:none!important}
+}
