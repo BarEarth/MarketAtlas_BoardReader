@@ -6,7 +6,7 @@
   const FOLDER_MIME = 'application/vnd.google-apps.folder';
   const $ = (id) => document.getElementById(id);
   function makeTabId() { return 'tab-' + Date.now().toString(36) + '-' + Math.random().toString(36).slice(2, 10); }
-  const state = { token: null, tokenClient: null, tokenExpiry: 0, clientId: '', myDataId: '', objectUrls: [], categoryContext: null, localHandle: null, source: '', dbPromise: null, cacheNamespace: '', driveWrite: false, localWrite: false, currentBoard: null, currentPost: null, aggregateView: false, aggregateBoards: [], aggregateSelected: [], aggregateRows: [], aggregateLoading: false, aggregatePartial: false, editorPost: null, editorOpenToken: 0, editorGallery: [], lightboxItems: [], lightboxIndex: 0, lightboxScale: 1, lightboxX: 0, lightboxY: 0, lightboxPointers: new Map(), firebaseApp: null, firebaseAuth: null, firestore: null, firebaseUser: null, syncUnsub: null, watchedBoardKey: '', tabId: sessionStorage.getItem('atlasBoard.tabId') || (crypto.randomUUID ? crypto.randomUUID() : makeTabId()), lastRemoteChangeId: '', flushingOutbox: false };
+  const state = { token: null, tokenClient: null, tokenExpiry: 0, clientId: '', myDataId: '', objectUrls: [], categoryContext: null, localHandle: null, source: '', dbPromise: null, cacheNamespace: '', driveWrite: false, localWrite: false, currentBoard: null, currentPost: null, aggregateView: false, aggregateBoards: [], aggregateSelected: [], aggregateRows: [], aggregateLoading: false, aggregatePartial: false, categoryTitleOnly: false, categorySortMode: 'newest', editorPost: null, editorOpenToken: 0, editorGallery: [], lightboxItems: [], lightboxIndex: 0, lightboxScale: 1, lightboxX: 0, lightboxY: 0, lightboxPointers: new Map(), firebaseApp: null, firebaseAuth: null, firestore: null, firebaseUser: null, syncUnsub: null, watchedBoardKey: '', tabId: sessionStorage.getItem('atlasBoard.tabId') || (crypto.randomUUID ? crypto.randomUUID() : makeTabId()), lastRemoteChangeId: '', flushingOutbox: false };
   sessionStorage.setItem('atlasBoard.tabId', state.tabId);
   const CACHE_TTL_MS = 5 * 60 * 1000; // 캐시는 유지하고 5분마다 원본 변경 여부를 재확인합니다.
   const LOCAL_HANDLE_KEY = 'myDataDirectory';
@@ -743,12 +743,12 @@
     $('postMeta').replaceChildren();
     const ticker = document.createElement('span'); ticker.className = 'pill'; ticker.textContent = boardFolderName; $('postMeta').append(ticker);
     const cat = document.createElement('span'); cat.textContent = categoryPath(boardDoc.state || {}, post.cat); $('postMeta').append(cat);
-    const created = document.createElement('span'); created.textContent = dateLabel(post.created); $('postMeta').append(created);
+    const created = document.createElement('span'); created.className = 'post-created'; created.textContent = dateLabel(post.created); $('postMeta').append(created);
+    const edit = document.createElement('button'); edit.type = 'button'; edit.className = 'ghost post-edit-button'; edit.textContent = '수정'; edit.setAttribute('aria-label', '게시글 수정'); edit.onclick = () => { if (state.currentPost) openEditor(state.currentPost.postId, state.currentPost.ticker, boardDoc, boardFolderName, state.source); }; $('postMeta').append(edit);
     $('postTitle').textContent = post.title || '제목 없음';
-    syncDrawerForBoard(state.currentPost?.ticker || '', boardDoc, post.cat || 'root', post.title || '게시글');
+    syncDrawerForBoard(state.currentPost?.ticker || '', boardDoc, post.cat || 'root');
     const actions = $('postActions'); actions.replaceChildren();
-    const edit = document.createElement('button'); edit.type = 'button'; edit.className = 'secondary'; edit.textContent = '게시글 수정'; edit.onclick = () => { if (state.currentPost) openEditor(state.currentPost.postId, state.currentPost.ticker, boardDoc, boardFolderName, state.source); }; actions.append(edit);
-    const create = document.createElement('button'); create.type = 'button'; create.className = 'primary'; create.textContent = '새 게시글'; create.onclick = () => { if (state.currentPost) state.categoryContext = { ticker: state.currentPost.ticker, categoryId: post.cat }; openEditor(null, state.currentPost?.ticker || '', boardDoc, boardFolderName, state.source); }; actions.append(create);
+    const create = document.createElement('button'); create.type = 'button'; create.className = 'primary compact-action post-new-button'; create.textContent = 'New'; create.onclick = () => { if (state.currentPost) state.categoryContext = { ticker: state.currentPost.ticker, categoryId: post.cat }; openEditor(null, state.currentPost?.ticker || '', boardDoc, boardFolderName, state.source); }; actions.append(create);
     const body = $('postBody'); body.replaceChildren();
     let inlineRefs = new Set();
     if (post.rich) {
@@ -1049,11 +1049,16 @@
     const category = categoryId === 'root' ? null : categories.find(item => item.id === categoryId);
     if (categoryId !== 'root' && !category) throw new Error('해당 카테고리를 찾을 수 없습니다. 카테고리가 삭제되었거나 이동되었을 수 있습니다.');
     const ids = categoryId === 'root' ? null : categoryDescendants(data, categoryId);
-    const allPosts = orderedCategoryPosts((data.posts || []).filter(post => !ids || ids.has(post.cat)), data);
+    const allPosts = orderedCategoryPosts((data.posts || []).filter(post => !ids || ids.has(post.cat)), data).sort((a,b) => state.categorySortMode === 'oldest' ? aggregatePostTime(a) - aggregatePostTime(b) : aggregatePostTime(b) - aggregatePostTime(a));
     const query = ($('postSearch')?.value || '').trim().toLocaleLowerCase('ko-KR');
     const posts = query ? allPosts.filter(post => `${post.title || ''} ${postPreview(post)} ${categoryPath(data, post.cat)}`.toLocaleLowerCase('ko-KR').includes(query)) : allPosts;
     $('categoryTitle').textContent = category ? categoryPath(data, category.id) : '전체 게시글';
     $('categorySubtitle').textContent = `${boardFolderName} · ${posts.length.toLocaleString('ko-KR')}${query ? ` / ${allPosts.length.toLocaleString('ko-KR')}` : ''}개 게시글`;
+    $('categoryView').classList.toggle('title-only', state.categoryTitleOnly);
+    const viewModeButton = $('postViewModeBtn');
+    if (viewModeButton) { viewModeButton.setAttribute('aria-pressed', String(state.categoryTitleOnly)); viewModeButton.setAttribute('aria-label', state.categoryTitleOnly ? '미리보기 목록으로 전환' : '제목만 보기'); viewModeButton.title = state.categoryTitleOnly ? '미리보기 목록' : '제목만 보기'; }
+    const sortButton = $('postSortBtn');
+    if (sortButton) { sortButton.textContent = state.categorySortMode === 'newest' ? '↓' : '↑'; sortButton.setAttribute('aria-label', state.categorySortMode === 'newest' ? '최신순 정렬' : '오래된 순 정렬'); sortButton.title = state.categorySortMode === 'newest' ? '최신순' : '오래된 순'; }
     syncDrawerForBoard(ticker, boardDoc, categoryId);
     const newButton = $('newPostBtn'); if (newButton) newButton.onclick = () => openEditor(null, ticker, boardDoc, boardFolderName, state.currentBoard?.source || state.source);
     const host = $('categoryPosts'); host.replaceChildren();
@@ -1541,6 +1546,18 @@
   $('closeMobileDrawer').onclick = () => setDrawerOpen(false);
   $('drawerShade').onclick = () => setDrawerOpen(false);
   document.addEventListener('keydown', event => { if (event.key === 'Escape') setDrawerOpen(false); });
+  $('postViewModeBtn').onclick = () => {
+    state.categoryTitleOnly = !state.categoryTitleOnly;
+    $('categoryView').classList.toggle('title-only', state.categoryTitleOnly);
+    const button = $('postViewModeBtn');
+    button.setAttribute('aria-pressed', String(state.categoryTitleOnly));
+    button.setAttribute('aria-label', state.categoryTitleOnly ? '미리보기 목록으로 전환' : '제목만 보기');
+    button.title = state.categoryTitleOnly ? '미리보기 목록' : '제목만 보기';
+  };
+  $('postSortBtn').onclick = () => {
+    state.categorySortMode = state.categorySortMode === 'newest' ? 'oldest' : 'newest';
+    if (state.categoryContext) openCategory(state.categoryContext.ticker, state.categoryContext.categoryId);
+  };
   $('navMyBoard').onclick = () => openBoardFromDrawer('MyBoard');
   $('tickerBoardForm').onsubmit = event => {
     event.preventDefault();
