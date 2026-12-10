@@ -742,9 +742,10 @@
     document.title = `${post.title || '게시글'} · Atlas Board`;
     $('postMeta').replaceChildren();
     const ticker = document.createElement('span'); ticker.className = 'pill'; ticker.textContent = boardFolderName; $('postMeta').append(ticker);
-    const cat = document.createElement('span'); cat.textContent = categoryPath(boardDoc.state || {}, post.cat); $('postMeta').append(cat);
-    const created = document.createElement('span'); created.className = 'post-created'; created.textContent = dateLabel(post.created); $('postMeta').append(created);
-    const edit = document.createElement('button'); edit.type = 'button'; edit.className = 'ghost post-edit-button'; edit.textContent = '수정'; edit.setAttribute('aria-label', '게시글 수정'); edit.onclick = () => { if (state.currentPost) openEditor(state.currentPost.postId, state.currentPost.ticker, boardDoc, boardFolderName, state.source); }; $('postMeta').append(edit);
+    const cat = document.createElement('span'); cat.className = 'post-category'; cat.textContent = categoryPath(boardDoc.state || {}, post.cat); $('postMeta').append(cat);
+    const timeActions = document.createElement('span'); timeActions.className = 'post-meta-time-actions';
+    const created = document.createElement('span'); created.className = 'post-created'; created.textContent = dateLabel(post.created); timeActions.append(created);
+    const edit = document.createElement('button'); edit.type = 'button'; edit.className = 'ghost post-edit-button'; edit.textContent = '수정'; edit.setAttribute('aria-label', '게시글 수정'); edit.onclick = () => { if (state.currentPost) openEditor(state.currentPost.postId, state.currentPost.ticker, boardDoc, boardFolderName, state.source); }; timeActions.append(edit); $('postMeta').append(timeActions);
     $('postTitle').textContent = post.title || '제목 없음';
     syncDrawerForBoard(state.currentPost?.ticker || '', boardDoc, post.cat || 'root');
     const actions = $('postActions'); actions.replaceChildren();
