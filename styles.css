@@ -174,3 +174,15 @@
  .drawer-data-tools .reader-tools{grid-template-columns:1fr 1fr}
  #drawerChooseLocalBtn,#changeLocalBtn{display:none!important}
 }
+
+/* Keep the menu and wordmark together; reserve remaining space for the board title. */
+.topbar{justify-content:flex-start}
+.menu-trigger{width:36px;height:38px;padding:4px}
+.topbar .brand{flex:0 0 auto;white-space:nowrap}
+.topbar .mobile-board-title{max-width:min(42vw,220px)}
+@media(max-width:600px){
+ .topbar{justify-content:flex-start;gap:7px;padding-inline:9px}
+ .menu-trigger{width:34px;height:36px;padding:3px}
+ .topbar .brand{font-size:.88rem;letter-spacing:.045em}
+ .topbar .mobile-board-title{font-size:.72rem}
+}
