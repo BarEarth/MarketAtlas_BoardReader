@@ -486,7 +486,8 @@
     $('setupPanel').classList.add('hidden'); $('readerPanel').classList.remove('hidden');
     setMessage('MyData 폴더가 연결되었습니다. 이제 게시글을 열 수 있습니다.');
     const route = parseRoute();
-    if (route.ticker && route.postId) await openPost(route.ticker, route.postId, { fromCategory: route.fromCategory });
+    if (route.view === 'all') await showAllPosts(false);
+    else if (route.ticker && route.postId) await openPost(route.ticker, route.postId, { fromCategory: route.fromCategory, fromAggregate: route.fromAggregate === '1' });
     else if (route.ticker && route.categoryId) await openCategory(route.ticker, route.categoryId);
     else $('manualOpen').classList.remove('hidden');
   }
@@ -923,6 +924,9 @@
     state.aggregateLoading = false; renderAggregatePosts();
   }
   async function showAllPosts(updateRoute = true) {
+    const previousBoards = [...state.aggregateBoards];
+    const previousSelected = new Set(state.aggregateSelected);
+    activateReader();
     state.aggregateView = true; state.categoryContext = null;
     $('loading').classList.add('hidden'); $('errorPanel').classList.add('hidden'); $('manualOpen').classList.add('hidden');
     $('categoryView').classList.add('hidden'); $('postView').classList.add('hidden'); $('allPostsView').classList.remove('hidden');
@@ -934,7 +938,7 @@
     try {
       const names = await availableBoardNames();
       state.aggregateBoards = names;
-      state.aggregateSelected = [...names];
+      state.aggregateSelected = previousBoards.length ? names.filter(name => previousSelected.has(name)) : [...names];
       const cached = await Promise.all(names.map(ticker => cacheGet(cacheKeyBoard(ticker))));
       state.aggregateRows = [];
       const stale = [];
@@ -1552,7 +1556,7 @@
   $('changeLocalBtn').onclick = chooseLocalFolder;
   $('changeFolderBtn').onclick = async () => { state.myDataId = ''; if (!state.localHandle) state.cacheNamespace = ''; localStorage.removeItem('atlasReader.myDataFolderId'); $('selectedFolder').textContent = ''; $('folderChoices').replaceChildren(); $('setupPanel').classList.remove('hidden'); $('folderPanel').classList.remove('hidden'); await showMyDataChoices(); };
   $('openPostBtn').onclick = () => { const ticker = $('tickerInput').value.trim(); const postId = $('postIdInput').value.trim(); if (!ticker || !postId) { showError('티커와 게시글 ID를 모두 입력하십시오.'); return; } setReaderRoute({ ticker, post: postId }, true); openPost(ticker, postId); };
-  $('backToCategoryBtn').onclick = () => { if (state.aggregateView) { showAllPosts(false); return; } if (!state.categoryContext) return; const context = state.categoryContext; setReaderRoute({ ticker: context.ticker, category: context.categoryId }); openCategory(context.ticker, context.categoryId); };
+  $('backToCategoryBtn').onclick = () => { if (state.aggregateView) { setReaderRoute({ view: 'all' }, true); showAllPosts(false); return; } if (!state.categoryContext) return; const context = state.categoryContext; setReaderRoute({ ticker: context.ticker, category: context.categoryId }); openCategory(context.ticker, context.categoryId); };
   $('clearCacheBtn').onclick = async () => { if (!window.confirm('이 브라우저에 저장된 게시글과 이미지 캐시를 모두 삭제하시겠습니까? 원본 Google Drive와 MyData 파일은 삭제되지 않습니다.')) return; await dbClear('cache'); await updateCacheStatus(); setMessage('브라우저 캐시를 삭제했습니다. 원본 파일은 그대로 유지됩니다.'); };
   const route = parseRoute(); if (route.ticker) $('tickerInput').value = route.ticker; if (route.postId) $('postIdInput').value = route.postId;
   if (state.clientId) $('clientIdInput').value = state.clientId;
