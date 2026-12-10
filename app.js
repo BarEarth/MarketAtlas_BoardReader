@@ -1583,7 +1583,7 @@
     } else if (permission === 'prompt') {
       $('changeLocalBtn').classList.remove('hidden'); $('allowLocalBtn').classList.remove('hidden');
       $('localState').textContent = `저장된 폴더 권한 확인 필요 · ${state.localHandle.name}`;
-      if (route.ticker) { if (route.postId) await openPost(route.ticker, route.postId, { fromCategory: route.fromCategory, fromAggregate: route.fromAggregate === '1' }); else if (route.categoryId) await openCategory(route.ticker, route.categoryId); setMessage('캐시가 있으면 먼저 표시합니다. 최신 원본 확인을 위해 로컬 폴더 접근을 허용하거나 Google Drive에 연결하십시오.'); }
+      if (route.view === 'all') await openCurrentRoute(); else if (route.ticker) { if (route.postId) await openPost(route.ticker, route.postId, { fromCategory: route.fromCategory, fromAggregate: route.fromAggregate === '1' }); else if (route.categoryId) await openCategory(route.ticker, route.categoryId); setMessage('캐시가 있으면 먼저 표시합니다. 최신 원본 확인을 위해 로컬 폴더 접근을 허용하거나 Google Drive에 연결하십시오.'); }
     } else if (route.ticker || route.view === 'all') {
       // Cache is still available on devices without a local folder; openPost/openCategory will use it first.
       if (route.view === 'all') await openCurrentRoute();
