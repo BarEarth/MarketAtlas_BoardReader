@@ -7,38 +7,60 @@
   <meta name="referrer" content="no-referrer">
   <meta name="theme-color" content="#101820">
   <title>Atlas Board</title>
-  <link rel="stylesheet" href="./styles.css?v=1.4.7">
+  <link rel="stylesheet" href="./styles.css?v=1.5.0">
   <script src="./config.js?v=1.4.5"></script>
   <script src="https://accounts.google.com/gsi/client" defer></script>
   <script src="https://www.gstatic.com/firebasejs/10.14.1/firebase-app-compat.js" defer></script>
   <script src="https://www.gstatic.com/firebasejs/10.14.1/firebase-auth-compat.js" defer></script>
   <script src="https://www.gstatic.com/firebasejs/10.14.1/firebase-firestore-compat.js" defer></script>
-  <script src="./app.js?v=1.4.11" defer></script>
+  <script src="./app.js?v=1.5.0" defer></script>
 </head>
 <body>
   <header class="topbar">
+    <button id="mobileMenuToggle" class="menu-trigger ghost" type="button" aria-label="왼쪽 메뉴 열기" aria-expanded="false">
+      <svg viewBox="0 0 24 24" width="22" height="22" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><path d="M4 6h16M4 12h16M4 18h16"/></svg>
+    </button>
     <a class="brand" href="./" aria-label="Atlas Board 홈"><span class="brand-mark">A</span><span>ATLAS <b>BOARD</b></span></a>
-    <div class="top-actions">
-      <button id="themeToggleBtn" class="ghost theme-toggle" type="button" aria-label="라이트 모드로 전환">☀️ 라이트 모드</button>
-      <div class="connection-controls" role="group" aria-label="연결 및 편집 권한">
-        <div class="connection-row">
-          <span class="connection-name">Firebase</span>
-          <span id="firebaseState" class="connection-state" role="status" aria-live="polite">연결 전</span>
-          <div class="connection-actions"><button id="firebaseSignInBtn" class="secondary" type="button">연결</button><button id="firebaseSignOutBtn" class="ghost hidden" type="button" aria-label="Firebase 연결 해제">해제</button></div>
-        </div>
-        <div class="connection-row">
-          <span class="connection-name">Google Drive</span>
-          <span id="authState" class="connection-state">연결 전</span>
-          <div class="connection-actions"><button id="signInBtn" class="primary" type="button">연결</button><button id="signOutBtn" class="ghost hidden" type="button" aria-label="Google Drive 연결 해제">해제</button></div>
-        </div>
-        <div class="connection-row">
-          <span class="connection-name">편집 권한</span>
-          <span id="writeState" class="connection-state">허용 안 됨</span>
-          <div class="connection-actions"><button id="enableWriteBtn" class="secondary" type="button">허용</button><button id="disableWriteBtn" class="ghost hidden" type="button">해제</button></div>
-        </div>
-      </div>
-    </div>
+    <span id="mobileBoardTitle" class="mobile-board-title">게시판 선택</span>
   </header>
+  <button id="drawerShade" class="drawer-shade hidden" type="button" aria-label="메뉴 닫기"></button>
+  <aside id="mobileDrawer" class="mobile-drawer" aria-label="게시판 및 연결 메뉴" aria-hidden="true">
+    <div class="drawer-head"><strong>ATLAS BOARD</strong><button id="closeMobileDrawer" class="ghost" type="button" aria-label="메뉴 닫기">✕</button></div>
+    <section class="drawer-section">
+      <h2>게시판</h2>
+      <button id="navMyBoard" class="drawer-board-button" type="button"><span class="drawer-nav-icon">▤</span><span>MyBoard</span></button>
+      <form id="tickerBoardForm" class="ticker-board-form">
+        <label class="sr-only" for="tickerBoardInput">티커 게시판</label>
+        <input id="tickerBoardInput" autocomplete="off" maxlength="15" placeholder="티커 입력 (예: NVEC)">
+        <button class="primary" type="submit">열기</button>
+      </form>
+      <nav id="recentBoards" class="recent-boards" aria-label="최근 게시판"></nav>
+    </section>
+    <section class="drawer-section drawer-category-section">
+      <h2>카테고리</h2>
+      <nav id="drawerCategories" class="drawer-categories" aria-label="게시판 카테고리"><span class="drawer-empty">게시판을 열면 카테고리가 표시됩니다.</span></nav>
+    </section>
+    <section class="drawer-section drawer-connection-section">
+      <h2>연결 상태</h2>
+      <details class="drawer-connection">
+        <summary><span class="drawer-service-icon">☁</span><span>Firebase</span><span id="firebaseIndicator" class="connection-indicator" data-state="disconnected" role="img" aria-label="연결 전"></span><span class="details-link">상세 보기</span></summary>
+        <div class="drawer-connection-body"><span id="firebaseState" class="connection-state" role="status" aria-live="polite">연결 전</span><div class="connection-actions"><button id="firebaseSignInBtn" class="secondary" type="button">연결</button><button id="firebaseSignOutBtn" class="ghost hidden" type="button" aria-label="Firebase 연결 해제">해제</button></div></div>
+      </details>
+      <details class="drawer-connection">
+        <summary><span class="drawer-service-icon">◉</span><span>Google Drive</span><span id="driveIndicator" class="connection-indicator" data-state="disconnected" role="img" aria-label="연결 전"></span><span class="details-link">상세 보기</span></summary>
+        <div class="drawer-connection-body"><span id="authState" class="connection-state">연결 전</span><div class="connection-actions"><button id="signInBtn" class="primary" type="button">연결</button><button id="signOutBtn" class="ghost hidden" type="button" aria-label="Google Drive 연결 해제">해제</button></div></div>
+      </details>
+      <details class="drawer-connection">
+        <summary><span class="drawer-service-icon">✎</span><span>편집 권한</span><span id="editIndicator" class="connection-indicator" data-state="disconnected" role="img" aria-label="허용 안 됨"></span><span class="details-link">상세 보기</span></summary>
+        <div class="drawer-connection-body"><span id="writeState" class="connection-state">허용 안 됨</span><div class="connection-actions"><button id="enableWriteBtn" class="secondary" type="button">허용</button><button id="disableWriteBtn" class="ghost hidden" type="button">허용 해제</button></div><small>권한을 해제해도 원본 게시글과 저장 대기 자료는 유지됩니다.</small></div>
+      </details>
+    </section>
+    <div class="drawer-footer">
+      <button id="themeToggleBtn" class="ghost theme-toggle" type="button" aria-label="라이트 모드로 전환">☀️ 라이트 모드</button>
+      <button id="drawerChooseLocalBtn" class="ghost drawer-local-button" type="button">PC MyData 폴더 선택</button>
+      <button id="drawerChooseDriveFolderBtn" class="ghost drawer-local-button" type="button">Google Drive 폴더 변경</button>
+    </div>
+  </aside>
 
   <main class="shell">
     <section id="setupPanel" class="panel setup-panel">
@@ -75,6 +97,7 @@
       <div id="errorPanel" class="error-panel hidden"></div>
       <section id="categoryView" class="category-view hidden">
         <div class="category-view-head"><div><div class="eyebrow">ATLAS BOARD · CATEGORY</div><h1 id="categoryTitle">전체 게시글</h1><p id="categorySubtitle" class="source-label"></p></div><div class="category-actions"><button id="newPostBtn" class="primary" type="button">＋ 새 게시글</button></div></div>
+        <label class="post-search-wrap"><span class="sr-only">게시글 검색</span><input id="postSearch" type="search" autocomplete="off" placeholder="이 게시판에서 검색"></label>
         <div id="categoryPosts" class="category-posts"></div>
       </section>
       <article id="postView" class="post-view hidden">
