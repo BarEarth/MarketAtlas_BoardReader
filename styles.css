@@ -219,3 +219,5 @@
  .compact-action{height:25px;min-height:25px;padding:2px 7px;font-size:.68rem}
  .icon-action{width:27px!important;padding:0}
 }
+
+@media(max-width:650px){.post-actions .post-new-button{flex:0 0 auto}}
