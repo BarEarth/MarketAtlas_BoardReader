@@ -175,13 +175,13 @@
  #drawerChooseLocalBtn,#changeLocalBtn{display:none!important}
 }
 
-/* Keep the menu and wordmark together; reserve remaining space for the board title. */
-.topbar{justify-content:flex-start}
-.menu-trigger{width:36px;height:38px;padding:4px}
-.topbar .brand{flex:0 0 auto;white-space:nowrap}
-.topbar .mobile-board-title{max-width:min(42vw,220px)}
+/* Pin the menu at the left and center the Atlas wordmark independently. */
+.topbar{display:grid;grid-template-columns:minmax(0,1fr) auto minmax(0,1fr);justify-content:initial;gap:8px}
+.menu-trigger{justify-self:start;width:36px;height:38px;padding:4px;flex:none}
+.topbar .brand{grid-column:2;justify-self:center;flex:0 0 auto;white-space:nowrap}
+.topbar .mobile-board-title{grid-column:3;justify-self:end;max-width:min(42vw,220px);margin-left:0}
 @media(max-width:600px){
- .topbar{justify-content:flex-start;gap:7px;padding-inline:9px}
+ .topbar{display:grid;grid-template-columns:minmax(0,1fr) auto minmax(0,1fr);gap:6px;padding-inline:9px}
  .menu-trigger{width:34px;height:36px;padding:3px}
  .topbar .brand{font-size:.88rem;letter-spacing:.045em}
  .topbar .mobile-board-title{font-size:.72rem}
