@@ -6,7 +6,7 @@
   const FOLDER_MIME = 'application/vnd.google-apps.folder';
   const $ = (id) => document.getElementById(id);
   function makeTabId() { return 'tab-' + Date.now().toString(36) + '-' + Math.random().toString(36).slice(2, 10); }
-  const state = { token: null, tokenClient: null, tokenExpiry: 0, clientId: '', myDataId: '', objectUrls: [], categoryContext: null, localHandle: null, source: '', dbPromise: null, cacheNamespace: '', driveWrite: false, localWrite: false, currentBoard: null, currentPost: null, aggregateView: false, aggregateBoards: [], aggregateRows: [], aggregateLoading: false, editorPost: null, editorOpenToken: 0, editorGallery: [], lightboxItems: [], lightboxIndex: 0, lightboxScale: 1, lightboxX: 0, lightboxY: 0, lightboxPointers: new Map(), firebaseApp: null, firebaseAuth: null, firestore: null, firebaseUser: null, syncUnsub: null, watchedBoardKey: '', tabId: sessionStorage.getItem('atlasBoard.tabId') || (crypto.randomUUID ? crypto.randomUUID() : makeTabId()), lastRemoteChangeId: '', flushingOutbox: false };
+  const state = { token: null, tokenClient: null, tokenExpiry: 0, clientId: '', myDataId: '', objectUrls: [], categoryContext: null, localHandle: null, source: '', dbPromise: null, cacheNamespace: '', driveWrite: false, localWrite: false, currentBoard: null, currentPost: null, aggregateView: false, aggregateBoards: [], aggregateSelected: [], aggregateRows: [], aggregateLoading: false, editorPost: null, editorOpenToken: 0, editorGallery: [], lightboxItems: [], lightboxIndex: 0, lightboxScale: 1, lightboxX: 0, lightboxY: 0, lightboxPointers: new Map(), firebaseApp: null, firebaseAuth: null, firestore: null, firebaseUser: null, syncUnsub: null, watchedBoardKey: '', tabId: sessionStorage.getItem('atlasBoard.tabId') || (crypto.randomUUID ? crypto.randomUUID() : makeTabId()), lastRemoteChangeId: '', flushingOutbox: false };
   sessionStorage.setItem('atlasBoard.tabId', state.tabId);
   const CACHE_TTL_MS = 5 * 60 * 1000; // 캐시는 유지하고 5분마다 원본 변경 여부를 재확인합니다.
   const LOCAL_HANDLE_KEY = 'myDataDirectory';
@@ -861,12 +861,12 @@
   function renderAggregateBoardList() {
     const host = $('allPostsBoards'); if (!host) return;
     host.replaceChildren();
-    const selected = new Set(state.aggregateBoards);
+    const selected = new Set(state.aggregateSelected);
     for (const ticker of state.aggregateBoards) {
       const count = state.aggregateRows.filter(row => row.ticker === ticker).length;
       const label = document.createElement('label'); label.className = 'all-posts-board-choice';
       const checkbox = document.createElement('input'); checkbox.type = 'checkbox'; checkbox.checked = selected.has(ticker); checkbox.value = ticker;
-      checkbox.onchange = () => renderAggregatePosts();
+      checkbox.onchange = () => { state.aggregateSelected = [...host.querySelectorAll('input:checked')].map(input => input.value); renderAggregatePosts(); };
       const name = document.createElement('span'); name.textContent = ticker;
       const amount = document.createElement('small'); amount.textContent = `${count}개`;
       label.append(checkbox, name, amount); host.append(label);
@@ -874,7 +874,7 @@
   }
   function renderAggregatePosts() {
     if (!$('allPostsView')) return;
-    const selected = new Set([...$('allPostsBoards').querySelectorAll('input:checked')].map(input => input.value));
+    const selected = new Set(state.aggregateSelected);
     const query = $('allPostsSearch').value.trim().toLocaleLowerCase('ko-KR');
     const start = $('allPostsStart').value ? new Date(`${$('allPostsStart').value}T00:00:00`).getTime() : -Infinity;
     const end = $('allPostsEnd').value ? new Date(`${$('allPostsEnd').value}T23:59:59.999`).getTime() : Infinity;
@@ -934,6 +934,7 @@
     try {
       const names = await availableBoardNames();
       state.aggregateBoards = names;
+      state.aggregateSelected = [...names];
       const cached = await Promise.all(names.map(ticker => cacheGet(cacheKeyBoard(ticker))));
       state.aggregateRows = [];
       const stale = [];
@@ -1520,7 +1521,6 @@
     renderCategory(context.ticker, context.categoryId, current.boardDoc, current.boardFolderName, current.source || '브라우저 캐시');
   };
   $('drawerChooseLocalBtn').onclick = () => { setDrawerOpen(false); chooseLocalFolder(); };
-  $('drawerChooseDriveFolderBtn').onclick = () => { setDrawerOpen(false); $('changeFolderBtn').click(); };
   renderRecentBoards();
   $('enableWriteBtn').onclick = enableWriteAccess;
   $('disableWriteBtn').onclick = disableWriteAccess;
@@ -1578,15 +1578,16 @@
     if (permission === 'granted') {
       $('changeLocalBtn').classList.remove('hidden'); 
       $('localState').textContent = `로컬 MyData 사용 가능 · ${state.localHandle.name}`;
-      if (route.ticker) { activateReader('저장된 로컬 MyData 폴더를 확인했습니다.'); await openCurrentRoute(); }
+      if (route.ticker || route.view === 'all') { activateReader('저장된 로컬 MyData 폴더를 확인했습니다.'); await openCurrentRoute(); }
       else { activateReader('저장된 로컬 MyData 폴더를 확인했습니다.'); $('manualOpen').classList.remove('hidden'); }
     } else if (permission === 'prompt') {
       $('changeLocalBtn').classList.remove('hidden'); $('allowLocalBtn').classList.remove('hidden');
       $('localState').textContent = `저장된 폴더 권한 확인 필요 · ${state.localHandle.name}`;
-      if (route.ticker) { if (route.postId) await openPost(route.ticker, route.postId, { fromCategory: route.fromCategory }); else if (route.categoryId) await openCategory(route.ticker, route.categoryId); setMessage('캐시가 있으면 먼저 표시합니다. 최신 원본 확인을 위해 로컬 폴더 접근을 허용하거나 Google Drive에 연결하십시오.'); }
-    } else if (route.ticker) {
+      if (route.ticker) { if (route.postId) await openPost(route.ticker, route.postId, { fromCategory: route.fromCategory, fromAggregate: route.fromAggregate === '1' }); else if (route.categoryId) await openCategory(route.ticker, route.categoryId); setMessage('캐시가 있으면 먼저 표시합니다. 최신 원본 확인을 위해 로컬 폴더 접근을 허용하거나 Google Drive에 연결하십시오.'); }
+    } else if (route.ticker || route.view === 'all') {
       // Cache is still available on devices without a local folder; openPost/openCategory will use it first.
-      if (route.postId) await openPost(route.ticker, route.postId, { fromCategory: route.fromCategory });
+      if (route.view === 'all') await openCurrentRoute();
+      else if (route.postId) await openPost(route.ticker, route.postId, { fromCategory: route.fromCategory, fromAggregate: route.fromAggregate === '1' });
       else if (route.categoryId) await openCategory(route.ticker, route.categoryId);
     }
     if (state.clientId && window.google?.accounts?.oauth2) {
