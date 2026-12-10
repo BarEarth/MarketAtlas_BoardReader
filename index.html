@@ -111,7 +111,11 @@
         </div>
       </section>
       <section id="categoryView" class="category-view hidden">
-        <div class="category-view-head"><div><div class="eyebrow">ATLAS BOARD · CATEGORY</div><h1 id="categoryTitle">전체 게시글</h1><p id="categorySubtitle" class="source-label"></p></div><div class="category-actions"><button id="newPostBtn" class="primary" type="button">＋ 새 게시글</button></div></div>
+        <div class="category-view-head"><div><div class="eyebrow">ATLAS BOARD · CATEGORY</div><h1 id="categoryTitle">전체 게시글</h1><p id="categorySubtitle" class="source-label"></p></div><div class="category-actions">
+            <button id="newPostBtn" class="primary compact-action" type="button">New</button>
+            <button id="postViewModeBtn" class="secondary compact-action icon-action" type="button" aria-label="제목만 보기" title="제목만 보기" aria-pressed="false">☷</button>
+            <button id="postSortBtn" class="secondary compact-action icon-action sort-action" type="button" aria-label="최신순 정렬" title="최신순">↓</button>
+          </div></div>
         <label class="post-search-wrap"><span class="sr-only">게시글 검색</span><input id="postSearch" type="search" autocomplete="off" placeholder="이 게시판에서 검색"></label>
         <div id="categoryPosts" class="category-posts"></div>
       </section>
