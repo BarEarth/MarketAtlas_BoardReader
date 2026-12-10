@@ -6,7 +6,7 @@
   const FOLDER_MIME = 'application/vnd.google-apps.folder';
   const $ = (id) => document.getElementById(id);
   function makeTabId() { return 'tab-' + Date.now().toString(36) + '-' + Math.random().toString(36).slice(2, 10); }
-  const state = { token: null, tokenClient: null, tokenExpiry: 0, clientId: '', myDataId: '', objectUrls: [], categoryContext: null, localHandle: null, source: '', dbPromise: null, cacheNamespace: '', driveWrite: false, localWrite: false, currentBoard: null, currentPost: null, aggregateView: false, aggregateBoards: [], aggregateSelected: [], aggregateRows: [], aggregateLoading: false, editorPost: null, editorOpenToken: 0, editorGallery: [], lightboxItems: [], lightboxIndex: 0, lightboxScale: 1, lightboxX: 0, lightboxY: 0, lightboxPointers: new Map(), firebaseApp: null, firebaseAuth: null, firestore: null, firebaseUser: null, syncUnsub: null, watchedBoardKey: '', tabId: sessionStorage.getItem('atlasBoard.tabId') || (crypto.randomUUID ? crypto.randomUUID() : makeTabId()), lastRemoteChangeId: '', flushingOutbox: false };
+  const state = { token: null, tokenClient: null, tokenExpiry: 0, clientId: '', myDataId: '', objectUrls: [], categoryContext: null, localHandle: null, source: '', dbPromise: null, cacheNamespace: '', driveWrite: false, localWrite: false, currentBoard: null, currentPost: null, aggregateView: false, aggregateBoards: [], aggregateSelected: [], aggregateRows: [], aggregateLoading: false, aggregatePartial: false, editorPost: null, editorOpenToken: 0, editorGallery: [], lightboxItems: [], lightboxIndex: 0, lightboxScale: 1, lightboxX: 0, lightboxY: 0, lightboxPointers: new Map(), firebaseApp: null, firebaseAuth: null, firestore: null, firebaseUser: null, syncUnsub: null, watchedBoardKey: '', tabId: sessionStorage.getItem('atlasBoard.tabId') || (crypto.randomUUID ? crypto.randomUUID() : makeTabId()), lastRemoteChangeId: '', flushingOutbox: false };
   sessionStorage.setItem('atlasBoard.tabId', state.tabId);
   const CACHE_TTL_MS = 5 * 60 * 1000; // 캐시는 유지하고 5분마다 원본 변경 여부를 재확인합니다.
   const LOCAL_HANDLE_KEY = 'myDataDirectory';
@@ -839,6 +839,7 @@
   }
 
   async function availableBoardNames() {
+    state.aggregatePartial = false;
     if (state.localHandle) {
       try {
         if (await state.localHandle.queryPermission({ mode: 'read' }) === 'granted') {
@@ -854,6 +855,7 @@
       const folders = await listFiles(`'${root.id}' in parents and mimeType='${FOLDER_MIME}' and trashed=false`, 'files(id,name,mimeType)');
       if (folders.length) return [...new Set(folders.map(item => normalizedTicker(item.name)))].sort((a,b) => a.localeCompare(b, 'en'));
     }
+    state.aggregatePartial = true;
     const recent = [];
     try { recent.push(...JSON.parse(localStorage.getItem('atlasReader.recentBoards') || '[]')); } catch {}
     return [...new Set(['MyBoard', ...recent.map(normalizedTicker)])];
@@ -894,7 +896,7 @@
       const text = `${row.ticker} ${row.post.title || ''} ${postPreview(row.post)}`.toLocaleLowerCase('ko-KR');
       return !query || text.includes(query);
     }).sort((a,b) => aggregatePostTime(b.post)-aggregatePostTime(a.post));
-    $('allPostsCount').textContent = `${rows.length}개 게시글 · ${selected.size}개 게시판 선택${state.aggregateLoading ? ' · 불러오는 중…' : ''}`;
+    $('allPostsCount').textContent = `${rows.length}개 게시글 · ${selected.size}개 게시판 선택${state.aggregateLoading ? ' · 불러오는 중…' : ''}${state.aggregatePartial ? ' · 최근 게시판 캐시만 표시(Drive 연결 필요)' : ''}`;
     const host = $('allPostsList'); host.replaceChildren();
     if (!rows.length) {
       const empty = document.createElement('div'); empty.className = 'empty-state';
@@ -1517,6 +1519,12 @@
     if (!state.localHandle && !state.token && state.clientId && window.google?.accounts?.oauth2) {
       void showAllPosts(false);
       signIn();
+      return;
+    }
+    if (!state.localHandle && !state.token && !state.clientId) {
+      $('setupPanel').classList.remove('hidden'); $('clientConfig').classList.remove('hidden');
+      void showAllPosts(false);
+      setMessage('모든 클라우드 게시판을 불러오려면 Google OAuth 클라이언트 ID와 Drive 연결이 필요합니다.', true);
       return;
     }
     if (!state.localHandle && state.token && !state.myDataId) {
