@@ -6,7 +6,7 @@
   const FOLDER_MIME = 'application/vnd.google-apps.folder';
   const $ = (id) => document.getElementById(id);
   function makeTabId() { return 'tab-' + Date.now().toString(36) + '-' + Math.random().toString(36).slice(2, 10); }
-  const state = { token: null, tokenClient: null, tokenExpiry: 0, clientId: '', myDataId: '', objectUrls: [], categoryContext: null, localHandle: null, source: '', dbPromise: null, cacheNamespace: '', driveWrite: false, localWrite: false, currentBoard: null, currentPost: null, editorPost: null, editorOpenToken: 0, editorGallery: [], lightboxItems: [], lightboxIndex: 0, lightboxScale: 1, lightboxX: 0, lightboxY: 0, lightboxPointers: new Map(), firebaseApp: null, firebaseAuth: null, firestore: null, firebaseUser: null, syncUnsub: null, watchedBoardKey: '', tabId: sessionStorage.getItem('atlasBoard.tabId') || (crypto.randomUUID ? crypto.randomUUID() : makeTabId()), lastRemoteChangeId: '', flushingOutbox: false };
+  const state = { token: null, tokenClient: null, tokenExpiry: 0, clientId: '', myDataId: '', objectUrls: [], categoryContext: null, localHandle: null, source: '', dbPromise: null, cacheNamespace: '', driveWrite: false, localWrite: false, currentBoard: null, currentPost: null, aggregateView: false, aggregateBoards: [], aggregateRows: [], aggregateLoading: false, editorPost: null, editorOpenToken: 0, editorGallery: [], lightboxItems: [], lightboxIndex: 0, lightboxScale: 1, lightboxX: 0, lightboxY: 0, lightboxPointers: new Map(), firebaseApp: null, firebaseAuth: null, firestore: null, firebaseUser: null, syncUnsub: null, watchedBoardKey: '', tabId: sessionStorage.getItem('atlasBoard.tabId') || (crypto.randomUUID ? crypto.randomUUID() : makeTabId()), lastRemoteChangeId: '', flushingOutbox: false };
   sessionStorage.setItem('atlasBoard.tabId', state.tabId);
   const CACHE_TTL_MS = 5 * 60 * 1000; // 캐시는 유지하고 5분마다 원본 변경 여부를 재확인합니다.
   const LOCAL_HANDLE_KEY = 'myDataDirectory';
@@ -394,7 +394,8 @@
   }
   async function openCurrentRoute() {
     const route = parseRoute();
-    if (route.ticker && route.postId) await openPost(route.ticker, route.postId, { fromCategory: route.fromCategory });
+    if (route.ticker && route.postId) await openPost(route.ticker, route.postId, { fromCategory: route.fromCategory, fromAggregate: route.fromAggregate === '1' });
+    else if (route.view === 'all') await showAllPosts(false);
     else if (route.ticker && route.categoryId) await openCategory(route.ticker, route.categoryId);
     else $('manualOpen').classList.remove('hidden');
   }
@@ -404,6 +405,7 @@
     $('setupMessage').classList.toggle('error', error);
   }
   function showLoading(message) {
+    $('allPostsView')?.classList.add('hidden');
     $('loadingText').textContent = message || '게시글을 불러오는 중입니다.';
     $('loading').classList.remove('hidden');
     $('errorPanel').classList.add('hidden');
@@ -411,6 +413,7 @@
     $('categoryView').classList.add('hidden');
   }
   function showError(message) {
+    $('allPostsView')?.classList.add('hidden');
     $('loading').classList.add('hidden');
     $('postView').classList.add('hidden');
     $('categoryView').classList.add('hidden');
@@ -423,7 +426,7 @@
   }
   function parseRoute() {
     const params = new URLSearchParams(location.search);
-    return { ticker: params.get('ticker') || '', postId: params.get('post') || params.get('post_id') || '', categoryId: params.get('category') || '', fromCategory: params.get('fromCategory') || '' };
+    return { ticker: params.get('ticker') || '', postId: params.get('post') || params.get('post_id') || '', categoryId: params.get('category') || '', fromCategory: params.get('fromCategory') || '', fromAggregate: params.get('fromAggregate') || '', view: params.get('view') || '' };
   }
   function cleanQueryText(value) {
     return String(value || '').replace(/[\\']/g, '\\$&');
@@ -725,8 +728,9 @@
   }
   function appendText(container, text) { const node = document.createElement('div'); node.textContent = String(text || ''); container.append(node); }
   function renderPost(post, boardDoc, boardFolderName, imageUrls) {
-    $('postView').classList.remove('hidden'); $('categoryView').classList.add('hidden'); $('loading').classList.add('hidden'); $('errorPanel').classList.add('hidden'); $('manualOpen').classList.add('hidden');
-    $('backToCategoryBtn').classList.toggle('hidden', !state.categoryContext);
+    $('postView').classList.remove('hidden'); $('categoryView').classList.add('hidden'); $('allPostsView')?.classList.add('hidden'); $('loading').classList.add('hidden'); $('errorPanel').classList.add('hidden'); $('manualOpen').classList.add('hidden');
+    $('backToCategoryBtn').classList.toggle('hidden', !state.categoryContext && !state.aggregateView);
+    $('backToCategoryBtn').textContent = state.aggregateView ? '← 전체 게시글로 돌아가기' : '← 카테고리로 돌아가기';
     document.title = `${post.title || '게시글'} · Atlas Board`;
     $('postMeta').replaceChildren();
     const ticker = document.createElement('span'); ticker.className = 'pill'; ticker.textContent = boardFolderName; $('postMeta').append(ticker);
@@ -826,6 +830,130 @@
     return result;
   }
 
+  async function availableBoardNames() {
+    if (state.localHandle) {
+      try {
+        if (await state.localHandle.queryPermission({ mode: 'read' }) === 'granted') {
+          const root = await state.localHandle.getDirectoryHandle('MyData_Boards');
+          const names = [];
+          for await (const [name, handle] of root.entries()) if (handle.kind === 'directory') names.push(name);
+          if (names.length) return [...new Set(names.map(normalizedTicker))].sort((a,b) => a.localeCompare(b, 'en'));
+        }
+      } catch (error) { console.info('Local board list unavailable; trying Drive.', error); }
+    }
+    if (state.token && state.myDataId) {
+      const root = await uniqueChild(state.myDataId, 'MyData_Boards', FOLDER_MIME);
+      const folders = await listFiles(`'${root.id}' in parents and mimeType='${FOLDER_MIME}' and trashed=false`, 'files(id,name,mimeType)');
+      if (folders.length) return [...new Set(folders.map(item => normalizedTicker(item.name)))].sort((a,b) => a.localeCompare(b, 'en'));
+    }
+    const recent = [];
+    try { recent.push(...JSON.parse(localStorage.getItem('atlasReader.recentBoards') || '[]')); } catch {}
+    return [...new Set(['MyBoard', ...recent.map(normalizedTicker)])];
+  }
+  function aggregatePostTime(post) {
+    for (const value of [post?.created, post?.updated, post?.date]) {
+      if (typeof value === 'number' && Number.isFinite(value)) return value < 1e12 ? value * 1000 : value;
+      const parsed = Date.parse(value || '');
+      if (Number.isFinite(parsed)) return parsed;
+    }
+    return 0;
+  }
+  function renderAggregateBoardList() {
+    const host = $('allPostsBoards'); if (!host) return;
+    host.replaceChildren();
+    const selected = new Set(state.aggregateBoards);
+    for (const ticker of state.aggregateBoards) {
+      const count = state.aggregateRows.filter(row => row.ticker === ticker).length;
+      const label = document.createElement('label'); label.className = 'all-posts-board-choice';
+      const checkbox = document.createElement('input'); checkbox.type = 'checkbox'; checkbox.checked = selected.has(ticker); checkbox.value = ticker;
+      checkbox.onchange = () => renderAggregatePosts();
+      const name = document.createElement('span'); name.textContent = ticker;
+      const amount = document.createElement('small'); amount.textContent = `${count}개`;
+      label.append(checkbox, name, amount); host.append(label);
+    }
+  }
+  function renderAggregatePosts() {
+    if (!$('allPostsView')) return;
+    const selected = new Set([...$('allPostsBoards').querySelectorAll('input:checked')].map(input => input.value));
+    const query = $('allPostsSearch').value.trim().toLocaleLowerCase('ko-KR');
+    const start = $('allPostsStart').value ? new Date(`${$('allPostsStart').value}T00:00:00`).getTime() : -Infinity;
+    const end = $('allPostsEnd').value ? new Date(`${$('allPostsEnd').value}T23:59:59.999`).getTime() : Infinity;
+    const rows = state.aggregateRows.filter(row => {
+      if (!selected.has(row.ticker)) return false;
+      const time = aggregatePostTime(row.post);
+      if (time && (time < start || time > end)) return false;
+      if ((start !== -Infinity || end !== Infinity) && !time) return false;
+      const text = `${row.ticker} ${row.post.title || ''} ${postPreview(row.post)}`.toLocaleLowerCase('ko-KR');
+      return !query || text.includes(query);
+    }).sort((a,b) => aggregatePostTime(b.post)-aggregatePostTime(a.post));
+    $('allPostsCount').textContent = `${rows.length}개 게시글 · ${selected.size}개 게시판 선택${state.aggregateLoading ? ' · 불러오는 중…' : ''}`;
+    const host = $('allPostsList'); host.replaceChildren();
+    if (!rows.length) {
+      const empty = document.createElement('div'); empty.className = 'empty-state';
+      empty.textContent = state.aggregateLoading ? '게시판 게시글을 불러오고 있습니다.' : (state.aggregateRows.length ? '조건에 맞는 게시글이 없습니다.' : '연결된 MyData에서 게시글을 찾지 못했습니다. Google Drive 또는 로컬 MyData 연결을 확인하십시오.');
+      host.append(empty);
+    }
+    for (const row of rows) {
+      const button = document.createElement('button'); button.type='button'; button.className='aggregate-post-row';
+      const title=document.createElement('strong'); title.textContent=row.post.title || '제목 없음';
+      const meta=document.createElement('span'); meta.className='category-post-meta'; meta.textContent=`${row.ticker} · ${categoryPath(row.boardDoc.state || {}, row.post.cat)} · ${dateLabel(row.post.created)}`;
+      const preview=document.createElement('span'); preview.className='category-post-preview'; preview.textContent=postPreview(row.post);
+      button.append(title,meta,preview);
+      button.onclick=()=>{state.categoryContext=null;state.aggregateView=true;setReaderRoute({ticker:row.ticker,post:row.post.id,fromAggregate:'1'});openPost(row.ticker,row.post.id,{fromAggregate:true});};
+      host.append(button);
+    }
+    renderAggregateBoardList();
+  }
+  async function refreshAggregateBoards(names) {
+    const queue = [...names]; let cursor = 0;
+    const worker = async () => {
+      while (cursor < queue.length) {
+        const ticker = queue[cursor++];
+        try {
+          const loaded = await loadBoardData(ticker);
+          const posts = await loadIndexedPosts(loaded);
+          await cachePut(cacheKeyBoard(ticker), { boardDoc: loaded.boardDoc, boardFolderName: loaded.boardFolderName, source: loaded.source, posts });
+          state.aggregateRows = state.aggregateRows.filter(row => row.ticker !== ticker);
+          for (const post of posts) state.aggregateRows.push({ ticker, boardDoc: loaded.boardDoc, boardFolderName: loaded.boardFolderName, post });
+        } catch (error) { console.warn('전체 게시글을 불러오지 못했습니다:', ticker, error); }
+        renderAggregatePosts();
+      }
+    };
+    await Promise.all(Array.from({length: Math.min(3, queue.length)}, worker));
+    state.aggregateLoading = false; renderAggregatePosts();
+  }
+  async function showAllPosts(updateRoute = true) {
+    state.aggregateView = true; state.categoryContext = null;
+    $('loading').classList.add('hidden'); $('errorPanel').classList.add('hidden'); $('manualOpen').classList.add('hidden');
+    $('categoryView').classList.add('hidden'); $('postView').classList.add('hidden'); $('allPostsView').classList.remove('hidden');
+    setDrawerOpen(false);
+    if (updateRoute) setReaderRoute({ view: 'all' }, true);
+    document.title = '전체 게시글 · Atlas Board';
+    $('allPostsList').replaceChildren();
+    $('allPostsCount').textContent = '게시판 목록을 확인하고 있습니다.';
+    try {
+      const names = await availableBoardNames();
+      state.aggregateBoards = names;
+      const cached = await Promise.all(names.map(ticker => cacheGet(cacheKeyBoard(ticker))));
+      state.aggregateRows = [];
+      const stale = [];
+      for (let i=0;i<names.length;i++) {
+        const item = cached[i], ticker = names[i];
+        if (item?.boardDoc && Array.isArray(item.posts)) {
+          for (const post of item.posts) state.aggregateRows.push({ticker,boardDoc:item.boardDoc,boardFolderName:item.boardFolderName,post});
+          if (!cacheFresh(item)) stale.push(ticker);
+        } else stale.push(ticker);
+      }
+      state.aggregateLoading = stale.length > 0;
+      renderAggregatePosts();
+      if (stale.length) await refreshAggregateBoards(stale);
+    } catch (error) {
+      state.aggregateLoading=false;
+      $('allPostsCount').textContent='게시판을 불러오지 못했습니다.';
+      $('allPostsList').textContent=error.message || String(error);
+    }
+  }
+
   function normalizedTicker(ticker) {
     return String(ticker || '').toUpperCase() === 'MYBOARD' ? 'MyBoard' : String(ticker || '').toUpperCase();
   }
@@ -899,6 +1027,8 @@
   }
 
   function renderCategory(ticker, categoryId, boardDoc, boardFolderName, sourceLabel = '브라우저 캐시') {
+    state.aggregateView = false;
+    $('allPostsView')?.classList.add('hidden');
     const data = boardDoc.state || {};
     const categories = data.categories || [];
     const category = categoryId === 'root' ? null : categories.find(item => item.id === categoryId);
@@ -955,6 +1085,7 @@
     }
   }
   async function openPost(ticker, postId, options = {}) {
+    state.aggregateView = !!options.fromAggregate;
     if (options.fromCategory) state.categoryContext = { ticker, categoryId: options.fromCategory };
     else if (!options.keepCategory) state.categoryContext = null;
     const key = cacheKeyPost(ticker, postId); const cached = await cacheGet(key);
@@ -1368,6 +1499,11 @@
   }
 
   $('mobileMenuToggle').onclick = () => setDrawerOpen(true);
+  $('navAllPosts').onclick = () => showAllPosts();
+  $('allPostsSearch').oninput = renderAggregatePosts;
+  $('allPostsStart').onchange = renderAggregatePosts;
+  $('allPostsEnd').onchange = renderAggregatePosts;
+  $('allPostsResetDates').onclick = () => { $('allPostsStart').value=''; $('allPostsEnd').value=''; renderAggregatePosts(); };
   $('closeMobileDrawer').onclick = () => setDrawerOpen(false);
   $('drawerShade').onclick = () => setDrawerOpen(false);
   document.addEventListener('keydown', event => { if (event.key === 'Escape') setDrawerOpen(false); });
@@ -1416,7 +1552,7 @@
   $('changeLocalBtn').onclick = chooseLocalFolder;
   $('changeFolderBtn').onclick = async () => { state.myDataId = ''; if (!state.localHandle) state.cacheNamespace = ''; localStorage.removeItem('atlasReader.myDataFolderId'); $('selectedFolder').textContent = ''; $('folderChoices').replaceChildren(); $('setupPanel').classList.remove('hidden'); $('folderPanel').classList.remove('hidden'); await showMyDataChoices(); };
   $('openPostBtn').onclick = () => { const ticker = $('tickerInput').value.trim(); const postId = $('postIdInput').value.trim(); if (!ticker || !postId) { showError('티커와 게시글 ID를 모두 입력하십시오.'); return; } setReaderRoute({ ticker, post: postId }, true); openPost(ticker, postId); };
-  $('backToCategoryBtn').onclick = () => { if (!state.categoryContext) return; const context = state.categoryContext; setReaderRoute({ ticker: context.ticker, category: context.categoryId }); openCategory(context.ticker, context.categoryId); };
+  $('backToCategoryBtn').onclick = () => { if (state.aggregateView) { showAllPosts(false); return; } if (!state.categoryContext) return; const context = state.categoryContext; setReaderRoute({ ticker: context.ticker, category: context.categoryId }); openCategory(context.ticker, context.categoryId); };
   $('clearCacheBtn').onclick = async () => { if (!window.confirm('이 브라우저에 저장된 게시글과 이미지 캐시를 모두 삭제하시겠습니까? 원본 Google Drive와 MyData 파일은 삭제되지 않습니다.')) return; await dbClear('cache'); await updateCacheStatus(); setMessage('브라우저 캐시를 삭제했습니다. 원본 파일은 그대로 유지됩니다.'); };
   const route = parseRoute(); if (route.ticker) $('tickerInput').value = route.ticker; if (route.postId) $('postIdInput').value = route.postId;
   if (state.clientId) $('clientIdInput').value = state.clientId;
@@ -1433,7 +1569,7 @@
   }
   if (route.ticker && route.postId) setMessage('게시글 링크가 열렸습니다. 로컬 MyData 또는 Google Drive에서 읽습니다.');
   else if (route.ticker && route.categoryId) setMessage('카테고리 링크가 열렸습니다. 로컬 MyData 또는 Google Drive에서 읽습니다.');
-  window.addEventListener('popstate', () => { const next = parseRoute(); if (next.ticker && next.postId) openPost(next.ticker, next.postId, { fromCategory: next.fromCategory }); else if (next.ticker && next.categoryId) openCategory(next.ticker, next.categoryId); });
+  window.addEventListener('popstate', () => { const next = parseRoute(); if (next.view === 'all') showAllPosts(false); else if (next.ticker && next.postId) openPost(next.ticker, next.postId, { fromCategory: next.fromCategory, fromAggregate: next.fromAggregate === '1' }); else if (next.ticker && next.categoryId) openCategory(next.ticker, next.categoryId); });
   (async () => {
     await updateCacheStatus();
     try { if (navigator.storage?.persist) await navigator.storage.persist(); } catch {}
