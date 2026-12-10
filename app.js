@@ -90,17 +90,25 @@
     const c = firebaseConfig();
     return !!(c.apiKey && c.authDomain && c.projectId && c.appId && !String(c.apiKey).includes('PASTE_') && !String(c.projectId).includes('YOUR_PROJECT_ID') && !String(c.appId).includes('PASTE_'));
   }
+  function updateConnectionIndicator(id, connected, error, label) {
+    const node = $(id); if (!node) return;
+    node.dataset.state = error ? 'error' : (connected ? 'connected' : 'disconnected');
+    node.setAttribute('aria-label', label || (connected ? '연결됨' : '연결 안 됨'));
+  }
   function setFirebaseStatus(text, error = false) {
     const node = $('firebaseState'); if (!node) return;
     node.textContent = text;
     node.classList.toggle('error', !!error);
-    node.classList.toggle('connected', /^Firebase 연결됨(?:\s|$)/.test(text));
+    const connected = /^Firebase 연결됨(?:\s|$)/.test(text);
+    node.classList.toggle('connected', connected);
+    updateConnectionIndicator('firebaseIndicator', connected, error, text);
   }
   function setDriveStatus(text, connected = false, error = false) {
     const node = $('authState'); if (!node) return;
     node.textContent = text;
     node.classList.toggle('connected', !!connected);
     node.classList.toggle('error', !!error);
+    updateConnectionIndicator('driveIndicator', connected, error, text);
   }
   async function updateSyncStatus() {
     const node = $('syncStatus'); if (!node) return;
@@ -725,6 +733,7 @@
     const cat = document.createElement('span'); cat.textContent = categoryPath(boardDoc.state || {}, post.cat); $('postMeta').append(cat);
     const created = document.createElement('span'); created.textContent = dateLabel(post.created); $('postMeta').append(created);
     $('postTitle').textContent = post.title || '제목 없음';
+    syncDrawerForBoard(state.currentPost?.ticker || '', boardDoc, post.cat || 'root', post.title || '게시글');
     const actions = $('postActions'); actions.replaceChildren();
     const edit = document.createElement('button'); edit.type = 'button'; edit.className = 'secondary'; edit.textContent = '게시글 수정'; edit.onclick = () => { if (state.currentPost) openEditor(state.currentPost.postId, state.currentPost.ticker, boardDoc, boardFolderName, state.source); }; actions.append(edit);
     const create = document.createElement('button'); create.type = 'button'; create.className = 'primary'; create.textContent = '새 게시글'; create.onclick = () => { if (state.currentPost) state.categoryContext = { ticker: state.currentPost.ticker, categoryId: post.cat }; openEditor(null, state.currentPost?.ticker || '', boardDoc, boardFolderName, state.source); }; actions.append(create);
@@ -817,18 +826,93 @@
     return result;
   }
 
+  function normalizedTicker(ticker) {
+    return String(ticker || '').toUpperCase() === 'MYBOARD' ? 'MyBoard' : String(ticker || '').toUpperCase();
+  }
+  function setDrawerOpen(open) {
+    const drawer = $('mobileDrawer'), shade = $('drawerShade');
+    if (!drawer || !shade) return;
+    drawer.classList.toggle('is-open', !!open);
+    shade.classList.toggle('hidden', !open);
+    drawer.setAttribute('aria-hidden', String(!open));
+    $('mobileMenuToggle')?.setAttribute('aria-expanded', String(!!open));
+    document.body.classList.toggle('drawer-open', !!open);
+  }
+  function renderRecentBoards() {
+    const host = $('recentBoards'); if (!host) return;
+    let items = [];
+    try { items = JSON.parse(localStorage.getItem('atlasReader.recentBoards') || '[]'); } catch {}
+    host.replaceChildren();
+    for (const ticker of items) {
+      const item = document.createElement('button'); item.type = 'button'; item.className = 'recent-board-button';
+      item.textContent = normalizedTicker(ticker);
+      item.onclick = () => openBoardFromDrawer(ticker);
+      host.append(item);
+    }
+  }
+  function rememberBoard(ticker) {
+    const board = normalizedTicker(ticker);
+    if (!board) return;
+    let items = [];
+    try { items = JSON.parse(localStorage.getItem('atlasReader.recentBoards') || '[]'); } catch {}
+    items = [board, ...items.filter(item => String(item).toUpperCase() !== board.toUpperCase())].slice(0, 8);
+    localStorage.setItem('atlasReader.recentBoards', JSON.stringify(items));
+    renderRecentBoards();
+  }
+  function renderDrawerCategories(ticker, boardDoc, selectedCategory = 'root') {
+    const host = $('drawerCategories'); if (!host) return;
+    host.replaceChildren();
+    const categories = boardDoc?.state?.categories || [];
+    const addItem = (id, label) => {
+      const item = document.createElement('button'); item.type = 'button'; item.className = 'drawer-category-button';
+      item.classList.toggle('selected', String(selectedCategory) === String(id));
+      item.textContent = label;
+      item.onclick = () => {
+        state.categoryContext = { ticker, categoryId: id };
+        $('postSearch').value = '';
+        setDrawerOpen(false);
+        setReaderRoute({ ticker, category: id }, true);
+        openCategory(ticker, id);
+      };
+      host.append(item);
+    };
+    addItem('root', '전체 게시글');
+    for (const category of categories) addItem(category.id, categoryPath(boardDoc.state || {}, category.id));
+  }
+  function syncDrawerForBoard(ticker, boardDoc, categoryId = 'root', postTitle = '') {
+    const board = normalizedTicker(ticker);
+    if (!board) return;
+    rememberBoard(board);
+    renderDrawerCategories(board, boardDoc, categoryId);
+    const title = postTitle ? `${board} · ${postTitle}` : `${board} · ${categoryId === 'root' ? '전체 게시글' : categoryPath(boardDoc?.state || {}, categoryId)}`;
+    $('mobileBoardTitle').textContent = title;
+    $('drawerCurrentBoard')?.replaceChildren(document.createTextNode(board));
+  }
+  function openBoardFromDrawer(ticker) {
+    const board = normalizedTicker(ticker);
+    $('tickerBoardInput').value = board === 'MyBoard' ? '' : board;
+    setDrawerOpen(false);
+    $('postSearch').value = '';
+    state.categoryContext = { ticker: board, categoryId: 'root' };
+    setReaderRoute({ ticker: board, category: 'root' }, true);
+    openCategory(board, 'root');
+  }
+
   function renderCategory(ticker, categoryId, boardDoc, boardFolderName, sourceLabel = '브라우저 캐시') {
     const data = boardDoc.state || {};
     const categories = data.categories || [];
     const category = categoryId === 'root' ? null : categories.find(item => item.id === categoryId);
     if (categoryId !== 'root' && !category) throw new Error('해당 카테고리를 찾을 수 없습니다. 카테고리가 삭제되었거나 이동되었을 수 있습니다.');
     const ids = categoryId === 'root' ? null : categoryDescendants(data, categoryId);
-    const posts = orderedCategoryPosts((data.posts || []).filter(post => !ids || ids.has(post.cat)), data);
+    const allPosts = orderedCategoryPosts((data.posts || []).filter(post => !ids || ids.has(post.cat)), data);
+    const query = ($('postSearch')?.value || '').trim().toLocaleLowerCase('ko-KR');
+    const posts = query ? allPosts.filter(post => `${post.title || ''} ${postPreview(post)} ${categoryPath(data, post.cat)}`.toLocaleLowerCase('ko-KR').includes(query)) : allPosts;
     $('categoryTitle').textContent = category ? categoryPath(data, category.id) : '전체 게시글';
-    $('categorySubtitle').textContent = `${boardFolderName} · ${posts.length.toLocaleString('ko-KR')}개 게시글`;
+    $('categorySubtitle').textContent = `${boardFolderName} · ${posts.length.toLocaleString('ko-KR')}${query ? ` / ${allPosts.length.toLocaleString('ko-KR')}` : ''}개 게시글`;
+    syncDrawerForBoard(ticker, boardDoc, categoryId);
     const newButton = $('newPostBtn'); if (newButton) newButton.onclick = () => openEditor(null, ticker, boardDoc, boardFolderName, state.currentBoard?.source || state.source);
     const host = $('categoryPosts'); host.replaceChildren();
-    if (!posts.length) { const empty = document.createElement('div'); empty.className = 'empty-state'; empty.textContent = '이 카테고리에 게시글이 없습니다.'; host.append(empty); }
+    if (!posts.length) { const empty = document.createElement('div'); empty.className = 'empty-state'; empty.textContent = query ? '검색 결과가 없습니다.' : '이 카테고리에 게시글이 없습니다.'; host.append(empty); }
     for (const post of posts) {
       const card = document.createElement('article'); card.className = 'category-post-card';
       const open = document.createElement('button'); open.type = 'button'; open.className = 'category-post-open';
@@ -839,7 +923,7 @@
       card.append(open); host.append(card);
     }
     $('categoryView').classList.remove('hidden'); $('postView').classList.add('hidden'); $('loading').classList.add('hidden'); $('errorPanel').classList.add('hidden'); $('manualOpen').classList.add('hidden');
-    document.title = `${category ? category.name : '전체 게시글'} · Atlas Board`;
+    document.title = `${boardFolderName} · ${category ? category.name : '전체 게시글'} · Atlas Board`;
     $('sourceLabel').textContent = `${sourceLabel} · ${boardFolderName} · Atlas Board`;
   }
   async function openCategory(ticker, categoryId, updateHistory = false) {
@@ -913,6 +997,7 @@
     status.textContent = allowed ? `앱 허용됨 · ${useLocal ? '로컬 MyData' : 'Google Drive'}` : (hasTarget ? (localStorage.getItem(DRIVE_WRITE_PREF_KEY) === 'true' ? '다시 허용 필요' : '허용 안 됨') : '연결 후 허용');
     status.classList.toggle('connected', !!allowed);
     status.classList.remove('error');
+    updateConnectionIndicator('editIndicator', !!allowed, false, allowed ? '편집 허용됨' : '편집 허용 안 됨');
     allowButton.classList.toggle('hidden', !!allowed);
     allowButton.disabled = !hasTarget;
     revokeButton.textContent = '허용 해제';
