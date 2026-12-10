@@ -1367,6 +1367,25 @@
     document.addEventListener('keydown', event => { if (box.classList.contains('hidden')) return; if (event.key==='Escape') close(); else if (event.key==='ArrowLeft') show(state.lightboxIndex-1); else if (event.key==='ArrowRight') show(state.lightboxIndex+1); else if (event.key==='+') {state.lightboxScale=Math.min(6,state.lightboxScale*1.2);transform();} else if (event.key==='-') {state.lightboxScale=Math.max(1,state.lightboxScale/1.2);transform();} });
   }
 
+  $('mobileMenuToggle').onclick = () => setDrawerOpen(true);
+  $('closeMobileDrawer').onclick = () => setDrawerOpen(false);
+  $('drawerShade').onclick = () => setDrawerOpen(false);
+  document.addEventListener('keydown', event => { if (event.key === 'Escape') setDrawerOpen(false); });
+  $('navMyBoard').onclick = () => openBoardFromDrawer('MyBoard');
+  $('tickerBoardForm').onsubmit = event => {
+    event.preventDefault();
+    const ticker = $('tickerBoardInput').value.trim();
+    if (!/^[A-Za-z0-9][A-Za-z0-9.-]{0,14}$/.test(ticker)) { $('tickerBoardInput').focus(); return; }
+    openBoardFromDrawer(ticker);
+  };
+  $('postSearch').oninput = () => {
+    const context = state.categoryContext, current = state.currentBoard;
+    if (!context || !current || current.ticker !== context.ticker) return;
+    renderCategory(context.ticker, context.categoryId, current.boardDoc, current.boardFolderName, current.source || '브라우저 캐시');
+  };
+  $('drawerChooseLocalBtn').onclick = () => { setDrawerOpen(false); chooseLocalFolder(); };
+  $('drawerChooseDriveFolderBtn').onclick = () => { setDrawerOpen(false); $('changeFolderBtn').click(); };
+  renderRecentBoards();
   $('enableWriteBtn').onclick = enableWriteAccess;
   $('disableWriteBtn').onclick = disableWriteAccess;
   $('firebaseSignInBtn').onclick = signInFirebase;
