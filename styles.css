@@ -186,3 +186,36 @@
  .topbar .brand{font-size:.88rem;letter-spacing:.045em}
  .topbar .mobile-board-title{font-size:.72rem}
 }
+/* Compact reader header and post controls */
+.topbar{height:48px;min-height:48px;padding-block:3px}
+.menu-trigger{width:32px;height:32px;padding:2px}
+.post-meta-time-actions{display:inline-flex;align-items:center;gap:7px;margin-left:auto;flex:none;white-space:nowrap}
+.post-category{min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.post-edit-button{min-height:24px;padding:2px 8px;border-radius:7px;font-size:.7rem;line-height:1}
+.post-title{margin-top:9px;margin-bottom:17px}
+.post-actions{justify-content:flex-start;margin:5px 0 0}
+.compact-action{display:inline-flex!important;width:auto!important;min-width:29px;height:27px;min-height:27px;align-items:center;justify-content:center;padding:2px 8px;font-size:.72rem;line-height:1}
+.icon-action{width:29px!important;padding:0;font-size:.95rem}
+.category-view-head{align-items:center}
+.category-actions{width:auto;flex:0 0 auto;flex-wrap:nowrap}
+.category-view.title-only .category-post-meta,.category-view.title-only .category-post-preview{display:none}
+.category-view.title-only .category-post-open{padding-block:10px}
+.category-view.title-only .category-post-card{border-radius:9px}
+@media(max-width:650px){
+ .topbar{height:44px;min-height:44px;padding-block:2px}
+ .menu-trigger{width:30px;height:30px}
+ .topbar .category-title{min-width:0}
+ .post-view{padding:14px}
+ .post-meta{gap:5px;font-size:10px}
+ .post-meta .pill{padding:2px 6px}
+ .post-meta-time-actions{gap:4px}
+ .post-edit-button{min-height:23px;padding:2px 7px;font-size:.67rem}
+ .post-title{font-size:clamp(23px,7vw,30px);line-height:1.22;margin-top:8px;margin-bottom:15px}
+ .category-view-head{align-items:center;flex-direction:row;gap:7px;padding-top:9px;padding-bottom:10px}
+ .category-view-head h1{font-size:1.2rem}
+ .category-view-head>div:first-child{min-width:0}
+ .category-actions{width:auto;gap:4px}
+ .category-actions button{width:auto!important;flex:none}
+ .compact-action{height:25px;min-height:25px;padding:2px 7px;font-size:.68rem}
+ .icon-action{width:27px!important;padding:0}
+}
