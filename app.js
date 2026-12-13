@@ -1,5 +1,8 @@
 'use strict';
 (() => {
+  const isMobileDevice = navigator.userAgentData?.mobile === true ||
+    /Android|iPhone|iPad|iPod/i.test(navigator.userAgent) ||
+    (navigator.platform === 'MacIntel' && navigator.maxTouchPoints > 1);
   const DRIVE_API = 'https://www.googleapis.com/drive/v3';
   const DRIVE_SCOPE = 'https://www.googleapis.com/auth/drive.readonly';
   const DRIVE_WRITE_SCOPE = 'https://www.googleapis.com/auth/drive';
@@ -115,6 +118,7 @@
     updateConnectionIndicator('firebaseIndicator', connected, error, text);
   }
   function setDriveStatus(text, connected = false, error = false) {
+    if (isMobileDevice) $('mobileDriveConnect').classList.toggle('hidden', !!connected);
     const node = $('authState'); if (!node) return;
     node.textContent = text;
     node.classList.toggle('connected', !!connected);
@@ -380,6 +384,7 @@
     return state.localReadable;
   }
   async function chooseLocalFolder() {
+    if (isMobileDevice) return;
     if (!window.isSecureContext) { setMessage('로컬 폴더 연결은 HTTPS 보안 페이지에서만 사용할 수 있습니다. 현재 주소가 https://로 시작하는지 확인하십시오.', true); return; }
     if (typeof window.showDirectoryPicker !== 'function') { setMessage('현재 브라우저 환경에서 폴더 선택 기능을 사용할 수 없습니다. 최신 Chrome 또는 Edge의 일반 브라우저 창에서 다시 시도하거나 Google Drive를 사용하십시오.', true); return; }
     try {
@@ -426,6 +431,7 @@
   }
 
   function setMessage(message, error = false) {
+    if (isMobileDevice && error && !$('allPostsView').classList.contains('hidden')) $('allPostsCount').textContent = message;
     $('setupMessage').textContent = message;
     $('setupMessage').classList.toggle('error', error);
   }
@@ -451,7 +457,7 @@
   }
   function parseRoute() {
     const params = new URLSearchParams(location.search);
-    return { ticker: params.get('ticker') || '', postId: params.get('post') || params.get('post_id') || '', categoryId: params.get('category') || '', fromCategory: params.get('fromCategory') || '', fromAggregate: params.get('fromAggregate') || '', view: params.get('view') || '' };
+    return { ticker: params.get('ticker') || '', postId: params.get('post') || params.get('post_id') || '', categoryId: params.get('category') || '', fromCategory: params.get('fromCategory') || '', fromAggregate: params.get('fromAggregate') || '', view: params.get('view') || (isMobileDevice && !params.get('ticker') ? 'all' : '') };
   }
   function cleanQueryText(value) {
     return String(value || '').replace(/[\\']/g, '\\$&');
@@ -609,6 +615,7 @@
   }
 
   async function localMyDataAvailable() {
+    if (isMobileDevice) return false;
     try {
       state.localReadable = !!state.localHandle && await state.localHandle.queryPermission({ mode: 'read' }) === 'granted';
     } catch { state.localReadable = false; }
@@ -825,6 +832,7 @@
           setMessage(`Google 인증 실패: ${response.error}`, true); return;
         }
         state.token = response.access_token;
+        $('mobileDriveConnect').classList.add('hidden');
         state.tokenExpiry = Date.now() + Number(response.expires_in || 3600) * 1000;
         state.driveWrite = !!includeWrite;
         if (includeWrite) localStorage.setItem(DRIVE_WRITE_PREF_KEY, 'true');
@@ -859,7 +867,7 @@
   }
   async function signIn() {
     try {
-      if (!state.clientId) { $('setupPanel').classList.remove('hidden'); $('clientConfig').classList.remove('hidden'); setMessage('Google Drive 대체 연결을 위해 OAuth 웹 클라이언트 ID를 입력하십시오.', true); return; }
+      if (!state.clientId) { $('setupPanel').classList.remove('hidden'); $('clientConfig').classList.remove('hidden'); setMessage('Google Drive 연결을 위해 OAuth 웹 클라이언트 ID를 입력하십시오.', true); return; }
       if (!window.google?.accounts?.oauth2) { $('setupPanel').classList.remove('hidden'); setMessage('Google 인증 라이브러리 로딩을 기다리는 중입니다. 잠시 후 다시 누르십시오.'); return; }
       configureTokenClient();
       state.tokenClient.requestAccessToken({ prompt: '' });
@@ -870,6 +878,7 @@
     state.token = null; state.tokenClient = null; state.driveFolderReady = false; state.driveWrite = false; state.driveEmail = ''; state.driveIdentityToken = null; state.sharedFolderId = ''; state.sharedStatus = ''; localStorage.removeItem(DRIVE_WRITE_PREF_KEY); if (state.localHandle) state.source = 'local'; else state.source = ''; releaseObjectUrls(); setWriteStatus();
     setDriveStatus('연결 전'); $('signInBtn').classList.remove('hidden'); $('signOutBtn').classList.add('hidden'); $('changeFolderBtn').classList.add('hidden');
     $('clientConfig').classList.remove('hidden'); $('folderPanel').classList.add('hidden');
+    if (isMobileDevice) $('mobileDriveConnect').classList.remove('hidden');
     $('setupPanel').classList.remove('hidden'); $('categoryView').classList.add('hidden'); setMessage('Google Drive 연결이 해제되었습니다. 로컬 MyData 연결과 캐시는 유지됩니다.');
   }
   function categoryPath(stateData, catId) {
@@ -913,7 +922,7 @@
     }
     if (state.token) { if (await ensureDriveMyData()) return await loadBoardDataFromDrive(ticker); throw new Error('Google Drive MyData 폴더를 확인하거나 선택하십시오.'); }
     if (localError) throw new Error(`로컬 MyData에서 찾지 못했습니다: ${localError.message} Google Drive 연결을 이용할 수 있습니다.`);
-    throw new Error('사용 가능한 MyData 연결이 없습니다. 로컬 폴더를 선택하거나 Google Drive에 연결하십시오.');
+    throw new Error(isMobileDevice ? 'Google Drive MyData 연결이 필요합니다.' : '사용 가능한 MyData 연결이 없습니다. 로컬 폴더를 선택하거나 Google Drive에 연결하십시오.');
   }
   async function loadPostDataFromDrive(ticker, postId) {
     if (!/^[A-Za-z0-9_-]{1,80}$/.test(String(postId || ''))) throw new Error('게시글 ID 형식이 올바르지 않습니다.');
@@ -955,7 +964,7 @@
     }
     if (state.token) { if (await ensureDriveMyData()) return await loadPostDataFromDrive(ticker, postId); throw new Error('Google Drive MyData 폴더를 확인하거나 선택하십시오.'); }
     if (localError) throw new Error(`로컬 MyData에서 게시글을 찾지 못했습니다: ${localError.message} Google Drive 연결을 이용할 수 있습니다.`);
-    throw new Error('사용 가능한 MyData 연결이 없습니다. 로컬 폴더를 선택하거나 Google Drive에 연결하십시오.');
+    throw new Error(isMobileDevice ? 'Google Drive MyData 연결이 필요합니다.' : '사용 가능한 MyData 연결이 없습니다. 로컬 폴더를 선택하거나 Google Drive에 연결하십시오.');
   }
   async function loadImageBlobs(post, loaded) {
     const images = [];
@@ -1187,7 +1196,7 @@
     const host = $('allPostsList'); host.replaceChildren();
     if (!rows.length) {
       const empty = document.createElement('div'); empty.className = 'empty-state';
-      empty.textContent = state.aggregateLoading ? '게시판 게시글을 불러오고 있습니다.' : (state.aggregateRows.length ? '조건에 맞는 게시글이 없습니다.' : '연결된 MyData에서 게시글을 찾지 못했습니다. Google Drive 또는 로컬 MyData 연결을 확인하십시오.');
+      empty.textContent = state.aggregateLoading ? '게시판 게시글을 불러오고 있습니다.' : (state.aggregateRows.length ? '조건에 맞는 게시글이 없습니다.' : isMobileDevice ? (state.driveFolderReady ? 'Drive MyData에 표시할 게시글이 없습니다.' : 'Google Drive 연결을 확인해 주세요.') : '연결된 MyData에서 게시글을 찾지 못했습니다. Google Drive 또는 로컬 MyData 연결을 확인하십시오.');
       host.append(empty);
     }
     for (const row of rows) {
@@ -1220,7 +1229,12 @@
     state.aggregateLoading = false; renderAggregatePosts();
   }
   async function showAllPosts(updateRoute = true) {
-    const previousBoards = [...state.aggregateBoards];
+    const waitingForDrive = isMobileDevice && !(state.token && state.driveFolderReady);
+    if (isMobileDevice) {
+      $('mobileBoardTitle').textContent = '전체 게시글';
+      $('mobileDriveConnect').classList.toggle('hidden', !waitingForDrive || !!state.token);
+    }
+    const previousBoards = state.aggregatePartial && !waitingForDrive ? [] : [...state.aggregateBoards];
     const previousSelected = new Set(state.aggregateSelected);
     if (state.localReadable || (state.token && state.driveFolderReady) || state.aggregateRows.length) activateReader();
     else $('readerPanel').classList.remove('hidden');
@@ -1245,6 +1259,12 @@
           for (const post of item.posts) state.aggregateRows.push({ticker,boardDoc:item.boardDoc,boardFolderName:item.boardFolderName,post});
           if (!cacheFresh(item)) stale.push(ticker);
         } else stale.push(ticker);
+      }
+      if (waitingForDrive) {
+        state.aggregateLoading = false;
+        renderAggregatePosts();
+        if (!state.aggregateRows.length) $('allPostsCount').textContent = 'Google Drive의 MyData를 연결하면 모든 게시판의 글이 표시됩니다.';
+        return;
       }
       state.aggregateLoading = stale.length > 0;
       renderAggregatePosts();
@@ -1387,7 +1407,7 @@
       activateReader();
     } catch (error) {
       if (cached?.boardDoc) { $('sourceLabel').textContent = '브라우저 캐시 · 원본 확인 실패'; return; }
-      showConnectionOptions(state.token ? 'Google Drive 인증은 완료되었습니다. ' + (error.message || String(error)) : `${error.message || String(error)}\n로컬 MyData 권한을 허용하거나 Google Drive에 연결하십시오.`);
+      showConnectionOptions(state.token ? 'Google Drive 인증은 완료되었습니다. ' + (error.message || String(error)) : `${error.message || String(error)}\nGoogle Drive에 연결하십시오.`);
     }
   }
   async function openPost(ticker, postId, options = {}) {
@@ -1419,7 +1439,7 @@
       state.source = loaded.source; setWriteStatus(); activateReader();
     } catch (error) {
       if (cached?.post) { $('sourceLabel').textContent = '브라우저 캐시 · 원본 확인 실패'; return; }
-      showConnectionOptions(state.token ? 'Google Drive 인증은 완료되었습니다. ' + (error.message || String(error)) : `${error.message || String(error)}\n로컬 MyData 권한을 허용하거나 Google Drive에 연결하십시오.`);
+      showConnectionOptions(state.token ? 'Google Drive 인증은 완료되었습니다. ' + (error.message || String(error)) : `${error.message || String(error)}\nGoogle Drive에 연결하십시오.`);
     }
   }
   function makeId() { return (crypto.randomUUID ? crypto.randomUUID().replace(/-/g, '') : Math.random().toString(36).slice(2) + Date.now().toString(36)).slice(0, 14); }
@@ -1470,7 +1490,8 @@
             const check = await fetch(DRIVE_API + '/about?fields=user(emailAddress)', { headers: { Authorization: 'Bearer ' + response.access_token }, cache: 'no-store' });
             if (!check.ok || normalizedEmail((await check.json()).user?.emailAddress) !== oldEmail || state.token !== oldToken) throw new Error('기존 Drive 계정과 동일한 계정을 선택하십시오.');
           } catch (error) { setMessage(error.message || String(error), true); return; }
-          state.token = response.access_token; state.tokenExpiry = Date.now() + Number(response.expires_in || 3600) * 1000;
+          state.token = response.access_token;
+        $('mobileDriveConnect').classList.add('hidden'); state.tokenExpiry = Date.now() + Number(response.expires_in || 3600) * 1000;
           state.driveIdentityToken = state.token;
           state.driveWrite = true; localStorage.setItem(DRIVE_WRITE_PREF_KEY, 'true'); setWriteStatus();
           setMessage('Google Drive 편집 권한이 승인되었습니다. 기존 MyData 게시글 저장을 사용할 수 있습니다.');
@@ -1910,21 +1931,30 @@
   setDriveStatus('연결 전');
   // 데스크톱에서는 폴더 선택 API 감지 결과와 관계없이 로컬 연결 영역을 표시합니다.
   // API 미지원 시 버튼 클릭 단계에서 이유를 안내합니다. 모바일은 Drive를 기본 경로로 사용합니다.
-  const isMobileDevice = /Android|iPhone|iPad|iPod/i.test(navigator.userAgent);
+
   if (isMobileDevice) {
-    $('localFolderTools').classList.add('hidden');
+    state.source = 'drive';
+    for (const id of ['localFolderTools','localState','drawerChooseLocalBtn','changeLocalBtn']) $(id).classList.add('hidden');
+    $('localIndicator').closest('details').classList.add('hidden');
+    document.querySelector('.drawer-data-tools .eyebrow').textContent = 'GOOGLE DRIVE';
+    $('sourceLabel').textContent = 'Google Drive · MyData';
+    document.querySelector('#setupPanel .lede').textContent = 'Google Drive의 MyData 폴더를 연결하세요. 글과 사진을 저장하려면 편집 권한이 필요합니다.';
+    document.querySelector('#setupPanel .notice p').textContent = '원본은 Google Drive에 저장됩니다. 편집 권한은 계정의 Drive 전체에 적용될 수 있습니다.';
+    $('mobileDriveConnect').onclick = signIn;
+    if (route.view === 'all') $('setupPanel').classList.add('hidden');
+    else $('clientConfig').classList.toggle('hidden', !!state.clientId);
   } else {
     $('localFolderTools').classList.remove('hidden');
     if (!window.isSecureContext) $('localFolderStatus').textContent = '로컬 폴더 연결은 HTTPS 페이지에서만 사용할 수 있습니다. 현재 보안 연결을 확인하십시오.';
     else if (typeof window.showDirectoryPicker !== 'function') $('localFolderStatus').textContent = '로컬 폴더 선택 기능을 감지하지 못했습니다. 버튼을 눌러 안내를 확인하거나 Google Drive를 사용하십시오.';
   }
-  if (route.ticker && route.postId) setMessage('게시글 링크가 열렸습니다. 로컬 MyData 또는 Google Drive에서 읽습니다.');
-  else if (route.ticker && route.categoryId) setMessage('카테고리 링크가 열렸습니다. 로컬 MyData 또는 Google Drive에서 읽습니다.');
+  if (route.ticker && route.postId) setMessage('게시글 링크가 열렸습니다. '+(isMobileDevice ? 'Google Drive에서 읽습니다.' : '로컬 MyData 또는 Google Drive에서 읽습니다.'));
+  else if (route.ticker && route.categoryId) setMessage('카테고리 링크가 열렸습니다. '+(isMobileDevice ? 'Google Drive에서 읽습니다.' : '로컬 MyData 또는 Google Drive에서 읽습니다.'));
   window.addEventListener('popstate', () => { const next = parseRoute(); if (next.view === 'all') showAllPosts(false); else if (next.ticker && next.postId) openPost(next.ticker, next.postId, { fromCategory: next.fromCategory, fromAggregate: next.fromAggregate === '1' }); else if (next.ticker && next.categoryId) openCategory(next.ticker, next.categoryId); });
   (async () => {
-    await updateCacheStatus();
-    try { if (navigator.storage?.persist) await navigator.storage.persist(); } catch {}
-    const permission = await restoreLocalHandle();
+    void updateCacheStatus().catch(() => {});
+    try { navigator.storage?.persist?.().catch(() => {}); } catch {}
+    const permission = isMobileDevice ? 'missing' : await restoreLocalHandle();
     setWriteStatus();
     if (permission === 'granted') {
       $('changeLocalBtn').classList.remove('hidden'); 

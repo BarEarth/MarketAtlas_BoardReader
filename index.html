@@ -13,7 +13,7 @@
   <script src="https://www.gstatic.com/firebasejs/10.14.1/firebase-app-compat.js" defer></script>
   <script src="https://www.gstatic.com/firebasejs/10.14.1/firebase-auth-compat.js" defer></script>
   <script src="https://www.gstatic.com/firebasejs/10.14.1/firebase-firestore-compat.js" defer></script>
-  <script src="./app.js?v=1.6.9" defer></script>
+  <script src="./app.js?v=1.6.10" defer></script>
 </head>
 <body>
   <header class="topbar">
@@ -114,7 +114,7 @@
       <div id="loading" class="loading hidden"><span class="spinner"></span><span id="loadingText">게시글을 불러오는 중입니다.</span></div>
       <div id="errorPanel" class="error-panel hidden"></div>
       <section id="allPostsView" class="all-posts-view hidden">
-        <div class="all-posts-head"><div><div class="eyebrow">MARKET ATLAS · ALL POSTS</div><h1>전체 게시글</h1><p id="allPostsCount" class="source-label">게시판을 불러오는 중입니다.</p></div></div>
+        <div class="all-posts-head"><div><div class="eyebrow">MARKET ATLAS · ALL POSTS</div><h1>전체 게시글</h1><p id="allPostsCount" class="source-label">게시판을 불러오는 중입니다.</p><button type="button" id="mobileDriveConnect" class="primary hidden">Google Drive 연결</button></div></div>
         <div class="all-posts-layout">
           <aside class="all-posts-board-filter"><h2>게시판 선택</h2><div id="allPostsBoards" class="all-posts-board-list"></div></aside>
           <div class="all-posts-results">
