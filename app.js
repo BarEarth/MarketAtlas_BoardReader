@@ -16,6 +16,9 @@
   const defaultClientId = window.ATLAS_READER_CONFIG?.googleClientId || '';
   state.clientId = localClientId || (defaultClientId.includes('.apps.googleusercontent.com') ? defaultClientId : '');
   state.myDataId = localStorage.getItem('atlasReader.myDataFolderId') || '';
+  state.localReadable = false;
+  state.driveFolderReady = false;
+  state.driveDiscovery = null;
   $('clientIdInput').value = state.clientId;
 
 
@@ -297,7 +300,7 @@
     return key;
   }
   async function flushDriveOutbox() {
-    if (state.flushingOutbox || !navigator.onLine || !state.token || !state.driveWrite || !state.myDataId) return;
+    if (state.flushingOutbox || !navigator.onLine || !state.token || !state.driveWrite || !state.myDataId || !state.driveFolderReady) return;
     state.flushingOutbox = true;
     const changedTickers = new Set();
     try {
@@ -331,11 +334,16 @@
     setMessage(`충돌 항목 ${conflicts.length}건을 JSON 파일로 내보냈습니다. 백업 파일을 확인한 뒤 필요하면 충돌 대기열을 정리하십시오.`);
   }
   function cacheFresh(entry) { return !!entry && Date.now() - Number(entry.cachedAt || 0) < CACHE_TTL_MS; }
-  function activeCacheNamespace() { return state.localHandle ? (state.cacheNamespace || 'local:legacy') : (state.myDataId ? `drive:${state.myDataId}` : 'default'); }
-  function cacheKeyPost(ticker, postId) { return `post:${activeCacheNamespace()}:${String(ticker).toUpperCase()}:${postId}`; }
-  function cacheKeyBoard(ticker) { return `board:${activeCacheNamespace()}:${String(ticker).toUpperCase()}`; }
+  function activeCacheNamespace(source = state.source) {
+    if (source === 'local' && state.localHandle) return state.cacheNamespace || 'local:legacy';
+    if ((source === 'drive' || !state.localReadable) && state.myDataId) return 'drive:' + state.myDataId;
+    return state.localHandle ? (state.cacheNamespace || 'local:legacy') : (state.myDataId ? 'drive:' + state.myDataId : 'default');
+  }
+
+  function cacheKeyPost(ticker, postId, source) { return `post:${activeCacheNamespace(source)}:${String(ticker).toUpperCase()}:${postId}`; }
+  function cacheKeyBoard(ticker, source) { return `board:${activeCacheNamespace(source)}:${String(ticker).toUpperCase()}`; }
   async function saveLocalHandle(handle) {
-    state.localHandle = handle; state.source = 'local'; state.localWrite = false; $('changeLocalBtn').classList.remove('hidden');  setWriteStatus();
+    state.localHandle = handle; state.localReadable = true; state.source = 'local'; state.localWrite = false; $('changeLocalBtn').classList.remove('hidden');  setWriteStatus();
     state.cacheNamespace = 'local:' + (crypto.randomUUID ? crypto.randomUUID() : `${Date.now()}-${Math.random().toString(16).slice(2)}`);
     await dbPut('settings', { key: LOCAL_HANDLE_KEY, handle, cacheNamespace: state.cacheNamespace });
     $('localFolderStatus').textContent = `로컬 MyData 연결됨 · ${handle.name}`; $('sourceLabel').textContent = `로컬 MyData · ${handle.name}`;
@@ -346,6 +354,7 @@
       if (saved?.handle) { state.localHandle = saved.handle; state.cacheNamespace = saved.cacheNamespace || 'local:legacy'; }
       if (!state.localHandle) return 'missing';
       const permission = await state.localHandle.queryPermission({ mode: 'read' });
+      state.localReadable = permission === 'granted';
       $('localFolderStatus').textContent = `저장된 로컬 폴더 · ${state.localHandle.name} · 권한 ${permission}`;
       return permission;
     } catch { state.localHandle = null; return 'missing'; }
@@ -355,7 +364,8 @@
     let permission = await state.localHandle.queryPermission({ mode: 'read' });
     if (permission !== 'granted') permission = await state.localHandle.requestPermission({ mode: 'read' });
     $('localFolderStatus').textContent = `로컬 MyData · ${state.localHandle.name} · 권한 ${permission}`;
-    return permission === 'granted';
+    state.localReadable = permission === 'granted';
+    return state.localReadable;
   }
   async function chooseLocalFolder() {
     if (!window.isSecureContext) { setMessage('로컬 폴더 연결은 HTTPS 보안 페이지에서만 사용할 수 있습니다. 현재 주소가 https://로 시작하는지 확인하십시오.', true); return; }
@@ -365,7 +375,7 @@
       if (handle.name !== 'MyData') { setMessage(`'MyData' 폴더를 선택하십시오. 현재 선택한 폴더 이름은 '${handle.name}'입니다.`, true); return; }
       await saveLocalHandle(handle);
       activateReader('로컬 MyData 폴더가 연결되었습니다.');
-      await openCurrentRoute();
+      await openCurrentRoute(true);
     } catch (error) {
       if (error.name !== 'AbortError') setMessage(error.message || '로컬 폴더를 연결하지 못했습니다.', true);
     }
@@ -389,14 +399,14 @@
   function showConnectionOptions(message) {
     $('loading').classList.add('hidden'); $('errorPanel').textContent = message; $('errorPanel').classList.remove('hidden');
     $('setupPanel').classList.remove('hidden'); $('readerPanel').classList.remove('hidden');
-    $('folderPanel').classList.remove('hidden'); $('clientConfig').classList.remove('hidden');
+    $('folderPanel').classList.remove('hidden'); $('clientConfig').classList.toggle('hidden', !!state.token);
     setMessage(message, true);
   }
-  async function openCurrentRoute() {
+  async function openCurrentRoute(forceRefresh = false) {
     const route = parseRoute();
-    if (route.ticker && route.postId) await openPost(route.ticker, route.postId, { fromCategory: route.fromCategory, fromAggregate: route.fromAggregate === '1' });
+    if (route.ticker && route.postId) await openPost(route.ticker, route.postId, { fromCategory: route.fromCategory, fromAggregate: route.fromAggregate === '1', forceRefresh });
     else if (route.view === 'all') await showAllPosts(false);
-    else if (route.ticker && route.categoryId) await openCategory(route.ticker, route.categoryId);
+    else if (route.ticker && route.categoryId) await openCategory(route.ticker, route.categoryId, false, forceRefresh);
     else $('manualOpen').classList.remove('hidden');
   }
 
@@ -436,7 +446,7 @@
     const url = new URL(DRIVE_API + path);
     for (const [key, value] of Object.entries(params)) if (value !== undefined && value !== null) url.searchParams.set(key, value);
     const response = await fetch(url, { headers: { Authorization: `Bearer ${state.token}` }, cache: 'no-store' });
-    if (response.status === 401) { state.token = null; state.driveWrite = false; setWriteStatus(); setDriveStatus('인증 만료', false, true); $('signInBtn').classList.remove('hidden'); $('signOutBtn').classList.add('hidden'); throw new Error('Google 인증이 만료되었습니다. Google Drive에 다시 연결하십시오.'); }
+    if (response.status === 401) { state.token = null; state.driveFolderReady = false; state.driveWrite = false; setWriteStatus(); setDriveStatus('인증 만료', false, true); $('signInBtn').classList.remove('hidden'); $('signOutBtn').classList.add('hidden'); throw new Error('Google 인증이 만료되었습니다. Google Drive에 다시 연결하십시오.'); }
     if (!response.ok) {
       let detail = ''; try { detail = (await response.json()).error?.message || ''; } catch {}
       throw new Error(`Google Drive 요청 실패 (${response.status})${detail ? ': ' + detail : ''}`);
@@ -447,7 +457,7 @@
     const all = []; let pageToken = '';
     do {
       const result = await driveRequest('/files', {
-        q, pageSize: '1000', orderBy: 'name',
+        q, pageSize: '1000', pageToken: pageToken || undefined, orderBy: 'name',
         fields: `nextPageToken,${fields}`,
         includeItemsFromAllDrives: 'true', supportsAllDrives: 'true',
       });
@@ -476,26 +486,97 @@
     const folders = await listFiles(`name='MyData' and mimeType='${FOLDER_MIME}' and trashed=false`);
     return folders;
   }
-  async function selectMyDataFolder(folder) {
-    state.myDataId = folder.id; state.source = 'drive'; state.cacheNamespace = `drive:${folder.id}`; setWriteStatus();
+  function rememberDriveFolder(folder) {
+    state.myDataId = folder.id;
+    state.driveFolderReady = true;
     localStorage.setItem('atlasReader.myDataFolderId', folder.id);
-    $('selectedFolder').textContent = `연결된 MyData: ${folder.name} · ID ${folder.id}`;
+    $('selectedFolder').textContent = '연결된 MyData: ' + folder.name + ' · ID ' + folder.id;
     $('folderChoices').replaceChildren();
-    $('sourceLabel').textContent = `Google Drive · ${folder.name}`;
-    state.cacheNamespace = `drive:${folder.id}`; $('changeFolderBtn').classList.remove('hidden');
-    $('setupPanel').classList.add('hidden'); $('readerPanel').classList.remove('hidden');
-    setMessage('MyData 폴더가 연결되었습니다. 이제 게시글을 열 수 있습니다.');
-    const route = parseRoute();
-    if (route.view === 'all') await showAllPosts(false);
-    else if (route.ticker && route.postId) await openPost(route.ticker, route.postId, { fromCategory: route.fromCategory, fromAggregate: route.fromAggregate === '1' });
-    else if (route.ticker && route.categoryId) await openCategory(route.ticker, route.categoryId);
-    else $('manualOpen').classList.remove('hidden');
+    $('changeFolderBtn').classList.remove('hidden');
+    if (!state.localReadable) {
+      state.source = 'drive';
+      $('sourceLabel').textContent = 'Google Drive · ' + folder.name;
+    }
+    setWriteStatus();
   }
-  async function showMyDataChoices() {
+
+  async function localMyDataAvailable() {
+    try {
+      state.localReadable = !!state.localHandle && await state.localHandle.queryPermission({ mode: 'read' }) === 'granted';
+    } catch { state.localReadable = false; }
+    if (!state.localReadable) state.localWrite = false;
+    return state.localReadable;
+  }
+
+  async function validDriveMyDataFolders() {
+    const folders = await findMyDataFolders();
+    const valid = [];
+    for (const folder of folders) {
+      const roots = (await childItems(folder.id, 'MyData_Boards')).filter(item => item.mimeType === FOLDER_MIME);
+      if (roots.length === 1) valid.push(folder);
+    }
+    return valid;
+  }
+
+  async function ensureDriveMyData() {
+    if (!state.token) return false;
+    if (state.driveFolderReady && state.myDataId) return true;
+    if (state.driveDiscovery) return state.driveDiscovery;
+    const token = state.token, savedId = state.myDataId;
+    const work = (async () => {
+      if (savedId) {
+        try {
+          const meta = await driveRequest('/files/' + encodeURIComponent(savedId), { fields: 'id,name,mimeType,trashed', supportsAllDrives: 'true' });
+          if (meta.name === 'MyData' && meta.mimeType === FOLDER_MIME && !meta.trashed) {
+            const roots = (await childItems(meta.id, 'MyData_Boards')).filter(item => item.mimeType === FOLDER_MIME);
+            if (roots.length === 1) {
+              if (state.token !== token || state.myDataId !== savedId) return false;
+              rememberDriveFolder(meta);
+              return true;
+            }
+          }
+        } catch (error) {
+          if (!/\((403|404)\)/.test(error.message || '')) throw error;
+        }
+      }
+      const folders = await validDriveMyDataFolders();
+      if (state.token !== token || state.myDataId !== savedId) return false;
+      // Do not silently switch a remembered root or redirect pending offline writes.
+      let pending = true;
+      try { pending = (await dbAll('outbox')).length > 0; } catch {}
+      if (state.token !== token || state.myDataId !== savedId) return false;
+      if (!savedId && !pending && folders.length === 1) {
+        rememberDriveFolder(folders[0]);
+        return true;
+      }
+      $('setupPanel').classList.remove('hidden');
+      $('folderPanel').classList.remove('hidden');
+      $('clientConfig').classList.add('hidden');
+      await showMyDataChoices(folders);
+      if (folders.length === 1 && (savedId || pending)) setMessage('기존 폴더 또는 저장 대기 데이터 보호를 위해 MyData 폴더를 직접 확인해 선택하십시오.', true);
+      return false;
+    })();
+    state.driveDiscovery = work;
+    try { return await work; }
+    finally { if (state.driveDiscovery === work) state.driveDiscovery = null; }
+  }
+
+  async function selectMyDataFolder(folder) {
+    try {
+      const roots = (await childItems(folder.id, 'MyData_Boards')).filter(item => item.mimeType === FOLDER_MIME);
+      if (roots.length !== 1) throw new Error('이 폴더에는 유효한 MyData_Boards 폴더가 하나 있어야 합니다.');
+      if (state.myDataId && state.myDataId !== folder.id && (await dbAll('outbox')).length) throw new Error('저장 대기 데이터가 있습니다. 다른 MyData로 전환하기 전에 기존 대기 데이터를 확인하십시오.');
+      rememberDriveFolder(folder);
+      activateReader('MyData 폴더가 연결되었습니다.');
+      await openCurrentRoute(true);
+    } catch (error) { setMessage(error.message || String(error), true); }
+  }
+
+  async function showMyDataChoices(candidates) {
     $('folderChoices').replaceChildren(); setMessage('Google Drive에서 MyData 폴더를 찾고 있습니다.');
     try {
-      const folders = await findMyDataFolders();
-      if (!folders.length) { setMessage('MyData 폴더를 찾지 못했습니다. Google Drive 계정과 폴더 이름을 확인하십시오.', true); return; }
+      const folders = Array.isArray(candidates) ? candidates : await validDriveMyDataFolders();
+      if (!folders.length) { setMessage('MyData_Boards가 포함된 MyData 폴더를 찾지 못했습니다. Google Drive 계정과 폴더를 확인하십시오.', true); return; }
       for (const folder of folders) {
         const button = document.createElement('button'); button.className = 'folder-choice'; button.type = 'button';
         const left = document.createElement('span');
@@ -539,34 +620,26 @@
         setDriveStatus('연결됨', true); setWriteStatus();
         $('signInBtn').classList.add('hidden'); $('signOutBtn').classList.remove('hidden'); $('changeFolderBtn').classList.remove('hidden');
         $('folderPanel').classList.remove('hidden'); $('clientConfig').classList.add('hidden');
-        $('setupPanel').classList.remove('hidden'); $('readerPanel').classList.remove('hidden');
+        $('readerPanel').classList.remove('hidden');
         setMessage(state.driveWrite ? 'Google Drive 및 편집 권한 연결을 복구했습니다.' : 'Google Drive 연결을 복구했습니다.');
-        if (state.myDataId) {
-          try {
-            const meta = await driveRequest(`/files/${encodeURIComponent(state.myDataId)}`, { fields: 'id,name,mimeType' });
-            if (meta.mimeType !== FOLDER_MIME) throw new Error('저장된 MyData 경로가 폴더가 아닙니다. 다시 선택하십시오.');
-            $('selectedFolder').textContent = `연결된 MyData: ${meta.name} · ID ${meta.id}`; state.cacheNamespace = `drive:${meta.id}`;
-            $('sourceLabel').textContent = `Google Drive · ${meta.name}`;
-            $('setupPanel').classList.add('hidden'); $('readerPanel').classList.remove('hidden');
-            const route = parseRoute();
-            if (route.view === 'all') await showAllPosts(false);
-            else if (route.ticker && route.postId) await openPost(route.ticker, route.postId, { fromCategory: route.fromCategory, fromAggregate: route.fromAggregate === '1' });
-            else if (route.ticker && route.categoryId) await openCategory(route.ticker, route.categoryId);
-            else $('manualOpen').classList.remove('hidden');
-          } catch (error) {
-            // Keep the remembered folder choice on transient failures so a shared post link
-            // does not force the user to select the same MyData folder again.
-            setMessage(`저장된 MyData 폴더 확인에 실패했습니다. 다시 연결하거나 폴더를 확인하십시오: ${error.message}`, true);
+        state.driveFolderReady = false;
+        try {
+          const localAvailable = await localMyDataAvailable();
+          if (!localAvailable) {
+            state.source = 'drive';
+            setWriteStatus();
+            setMessage('Google Drive에서 MyData 폴더를 자동으로 확인하고 있습니다.');
+            if (!await ensureDriveMyData()) return;
           }
-        } else {
-          const route = parseRoute();
-          if (route.view === 'all') {
-            $('setupPanel').classList.remove('hidden'); $('folderPanel').classList.remove('hidden');
-            await showMyDataChoices();
-          } else {
-            $('manualOpen').classList.remove('hidden');
-            setMessage('Google Drive가 연결되었습니다. MyData 폴더를 선택하면 게시글을 열 수 있습니다.');
+          if ($('editorDialog').open) return;
+          activateReader(localAvailable ? '로컬 MyData 우선 사용 · 필요 시 Google Drive 자동 전환' : 'Google Drive MyData 연결됨');
+          await openCurrentRoute(true);
+        } catch (error) {
+          if (!state.localReadable) {
+            $('setupPanel').classList.remove('hidden');
+            $('folderPanel').classList.remove('hidden');
           }
+          setMessage('MyData 자동 연결 실패: ' + (error.message || String(error)), true);
         }
       }
     });
@@ -581,7 +654,7 @@
   }
   function signOut() {
     if (state.token && window.google?.accounts?.oauth2?.revoke) google.accounts.oauth2.revoke(state.token, () => {});
-    state.token = null; state.tokenClient = null; state.driveWrite = false; localStorage.removeItem(DRIVE_WRITE_PREF_KEY); if (state.localHandle) state.source = 'local'; else state.source = ''; releaseObjectUrls(); setWriteStatus();
+    state.token = null; state.tokenClient = null; state.driveFolderReady = false; state.driveWrite = false; localStorage.removeItem(DRIVE_WRITE_PREF_KEY); if (state.localHandle) state.source = 'local'; else state.source = ''; releaseObjectUrls(); setWriteStatus();
     setDriveStatus('연결 전'); $('signInBtn').classList.remove('hidden'); $('signOutBtn').classList.add('hidden'); $('changeFolderBtn').classList.add('hidden');
     $('clientConfig').classList.remove('hidden'); $('folderPanel').classList.add('hidden');
     $('setupPanel').classList.remove('hidden'); $('categoryView').classList.add('hidden'); setMessage('Google Drive 연결이 해제되었습니다. 로컬 MyData 연결과 캐시는 유지됩니다.');
@@ -625,7 +698,7 @@
       try { return await loadBoardDataFromLocal(ticker); }
       catch (error) { localError = error; }
     }
-    if (state.token && state.myDataId) return await loadBoardDataFromDrive(ticker);
+    if (state.token) { if (await ensureDriveMyData()) return await loadBoardDataFromDrive(ticker); throw new Error('Google Drive MyData 폴더를 확인하거나 선택하십시오.'); }
     if (localError) throw new Error(`로컬 MyData에서 찾지 못했습니다: ${localError.message} Google Drive 연결을 이용할 수 있습니다.`);
     throw new Error('사용 가능한 MyData 연결이 없습니다. 로컬 폴더를 선택하거나 Google Drive에 연결하십시오.');
   }
@@ -667,7 +740,7 @@
       try { return await loadPostDataFromLocal(ticker, postId); }
       catch (error) { localError = error; }
     }
-    if (state.token && state.myDataId) return await loadPostDataFromDrive(ticker, postId);
+    if (state.token) { if (await ensureDriveMyData()) return await loadPostDataFromDrive(ticker, postId); throw new Error('Google Drive MyData 폴더를 확인하거나 선택하십시오.'); }
     if (localError) throw new Error(`로컬 MyData에서 게시글을 찾지 못했습니다: ${localError.message} Google Drive 연결을 이용할 수 있습니다.`);
     throw new Error('사용 가능한 MyData 연결이 없습니다. 로컬 폴더를 선택하거나 Google Drive에 연결하십시오.');
   }
@@ -851,7 +924,7 @@
         }
       } catch (error) { console.info('Local board list unavailable; trying Drive.', error); }
     }
-    if (state.token && state.myDataId) {
+    if (state.token && await ensureDriveMyData()) {
       const root = await uniqueChild(state.myDataId, 'MyData_Boards', FOLDER_MIME);
       const folders = await listFiles(`'${root.id}' in parents and mimeType='${FOLDER_MIME}' and trashed=false`, 'files(id,name,mimeType)');
       if (folders.length) return [...new Set(folders.map(item => normalizedTicker(item.name)))].sort((a,b) => a.localeCompare(b, 'en'));
@@ -923,7 +996,7 @@
         try {
           const loaded = await loadBoardData(ticker);
           const posts = await loadIndexedPosts(loaded);
-          await cachePut(cacheKeyBoard(ticker), { boardDoc: loaded.boardDoc, boardFolderName: loaded.boardFolderName, source: loaded.source, posts });
+          await cachePut(cacheKeyBoard(ticker, loaded.source), { boardDoc: loaded.boardDoc, boardFolderName: loaded.boardFolderName, source: loaded.source, posts });
           state.aggregateRows = state.aggregateRows.filter(row => row.ticker !== ticker);
           for (const post of posts) state.aggregateRows.push({ ticker, boardDoc: loaded.boardDoc, boardFolderName: loaded.boardFolderName, post });
         } catch (error) { console.warn('전체 게시글을 불러오지 못했습니다:', ticker, error); }
@@ -1077,7 +1150,7 @@
     document.title = `${boardFolderName} · ${category ? category.name : '전체 게시글'} · Atlas Board`;
     $('sourceLabel').textContent = `${sourceLabel} · ${boardFolderName} · Atlas Board`;
   }
-  async function openCategory(ticker, categoryId, updateHistory = false) {
+  async function openCategory(ticker, categoryId, updateHistory = false, forceRefresh = false) {
     const key = cacheKeyBoard(ticker); const cached = await cacheGet(key);
     if (cached?.boardDoc && Array.isArray(cached.posts)) {
       state.categoryContext = { ticker, categoryId };
@@ -1086,12 +1159,12 @@
       watchFirebaseBoard(ticker);
       renderCategory(ticker, categoryId, displayDoc, cached.boardFolderName, '브라우저 캐시');
       activateReader();
-      if (cacheFresh(cached)) { state.source = cached.source || 'cache'; setWriteStatus(); return; }
+      if (!forceRefresh && cacheFresh(cached)) { state.source = cached.source || 'cache'; setWriteStatus(); return; }
     } else showLoading('카테고리 게시글 목록을 불러오는 중입니다.');
     try {
       const loaded = await loadBoardData(ticker);
       const posts = await loadIndexedPosts(loaded);
-      await cachePut(key, { boardDoc: loaded.boardDoc, boardFolderName: loaded.boardFolderName, source: loaded.source, posts });
+      await cachePut(cacheKeyBoard(ticker, loaded.source), { boardDoc: loaded.boardDoc, boardFolderName: loaded.boardFolderName, source: loaded.source, posts });
       state.currentBoard = { ...loaded, ticker };
       watchFirebaseBoard(ticker);
       state.categoryContext = { ticker, categoryId }; state.source = loaded.source; setWriteStatus();
@@ -1119,7 +1192,7 @@
       renderPost(cached.post, cached.boardDoc, cached.boardFolderName, imageBlobsToUrls(cached.images || []));
       $('sourceLabel').textContent = '브라우저 캐시 · 저장된 게시글';
       activateReader();
-      if (cacheFresh(cached)) { state.source = cached.source || 'cache'; setWriteStatus(); return; }
+      if (!options.forceRefresh && cacheFresh(cached)) { state.source = cached.source || 'cache'; setWriteStatus(); return; }
     } else { releaseObjectUrls(); showLoading(`${ticker} 게시글을 불러오는 중입니다.`); }
     try {
       const loaded = await loadPostData(ticker, postId);
@@ -1127,7 +1200,7 @@
       watchFirebaseBoard(ticker);
       state.currentPost = { ticker, postId };
       const images = await loadImageBlobs(loaded.post, loaded);
-      await cachePut(key, { post: loaded.post, boardDoc: loaded.boardDoc, boardFolderName: loaded.boardFolderName, images, source: loaded.source });
+      await cachePut(cacheKeyPost(ticker, postId, loaded.source), { post: loaded.post, boardDoc: loaded.boardDoc, boardFolderName: loaded.boardFolderName, images, source: loaded.source });
       releaseObjectUrls();
       renderPost(loaded.post, loaded.boardDoc, loaded.boardFolderName, imageBlobsToUrls(images));
       $('sourceLabel').textContent = `${loaded.source === 'local' ? '로컬 MyData' : 'Google Drive'} · ${loaded.boardFolderName} · Atlas Board`;
@@ -1143,8 +1216,8 @@
     const allowButton = $('enableWriteBtn');
     const revokeButton = $('disableWriteBtn');
     const status = $('writeState');
-    const hasTarget = !!(state.localHandle || state.token);
-    const useLocal = !!state.localHandle && state.source !== 'drive';
+    const useLocal = !!state.localReadable && state.source !== 'drive';
+    const hasTarget = useLocal || !!(state.token && state.driveFolderReady);
     const allowed = hasTarget && (useLocal ? state.localWrite : state.driveWrite);
     status.textContent = allowed ? `앱 허용됨 · ${useLocal ? '로컬 MyData' : 'Google Drive'}` : (hasTarget ? (localStorage.getItem(DRIVE_WRITE_PREF_KEY) === 'true' ? '다시 허용 필요' : '허용 안 됨') : '연결 후 허용');
     status.classList.toggle('connected', !!allowed);
@@ -1156,14 +1229,14 @@
     revokeButton.classList.toggle('hidden', !allowed);
   }
   function disableWriteAccess() {
-    const useLocal = !!state.localHandle && state.source !== 'drive';
+    const useLocal = !!state.localReadable && state.source !== 'drive';
     if (useLocal) state.localWrite = false;
     else { state.driveWrite = false; localStorage.removeItem(DRIVE_WRITE_PREF_KEY); }
     setWriteStatus();
     setMessage('이 앱에서 편집을 중지했습니다. 저장 대기 중인 데이터는 유지됩니다.');
   }
   async function enableWriteAccess() {
-    if (state.localHandle && state.source !== 'drive') {
+    if (state.localReadable && state.source !== 'drive') {
       try {
         let permission = await state.localHandle.queryPermission({ mode: 'readwrite' });
         if (permission !== 'granted') permission = await state.localHandle.requestPermission({ mode: 'readwrite' });
@@ -1381,6 +1454,7 @@
   }
   async function savePostToDrive(context, post, expectedRevision, operation = 'post-updated') {
     if (!state.token || !state.driveWrite) throw new Error('Google Drive 편집 권한이 없습니다.');
+    if (!state.driveFolderReady) throw new Error('Google Drive MyData 폴더 연결을 먼저 확인하십시오.');
     const loaded = await loadBoardDataFromDrive(context.ticker); const doc = loaded.boardDoc;
     if (Number(doc.revision || 0) !== Number(expectedRevision || 0)) throw new Error('다른 기기 또는 Atlas에서 게시판이 먼저 변경되었습니다. 저장하지 않았습니다. 새로고침 후 다시 편집하십시오.');
     const index = (doc.post_index || []).find(item => item.id === post.id);
@@ -1522,20 +1596,15 @@
   $('mobileMenuToggle').onclick = () => setDrawerOpen(true);
   $('navAllPosts').onclick = () => {
     setReaderRoute({ view: 'all' }, true);
-    if (!state.localHandle && !state.token && state.clientId && window.google?.accounts?.oauth2) {
+    if (!state.localReadable && !state.token && state.clientId && window.google?.accounts?.oauth2) {
       void showAllPosts(false);
       signIn();
       return;
     }
-    if (!state.localHandle && !state.token && !state.clientId) {
+    if (!state.localReadable && !state.token && !state.clientId) {
       $('setupPanel').classList.remove('hidden'); $('clientConfig').classList.remove('hidden');
       void showAllPosts(false);
       setMessage('모든 클라우드 게시판을 불러오려면 Google OAuth 클라이언트 ID와 Drive 연결이 필요합니다.', true);
-      return;
-    }
-    if (!state.localHandle && state.token && !state.myDataId) {
-      $('setupPanel').classList.remove('hidden'); $('folderPanel').classList.remove('hidden');
-      void showMyDataChoices();
       return;
     }
     void showAllPosts(false);
@@ -1601,7 +1670,7 @@
   $('chooseLocalBtn').onclick = chooseLocalFolder;
   $('allowLocalBtn').onclick = async () => { try { if (await requestLocalPermission()) { activateReader('로컬 MyData 읽기 권한이 허용되었습니다.'); await openCurrentRoute(); } else setMessage('로컬 폴더 권한이 허용되지 않았습니다. Google Drive를 사용하십시오.', true); } catch (error) { setMessage(error.message || String(error), true); } };
   $('changeLocalBtn').onclick = chooseLocalFolder;
-  $('changeFolderBtn').onclick = async () => { state.myDataId = ''; if (!state.localHandle) state.cacheNamespace = ''; localStorage.removeItem('atlasReader.myDataFolderId'); $('selectedFolder').textContent = ''; $('folderChoices').replaceChildren(); $('setupPanel').classList.remove('hidden'); $('folderPanel').classList.remove('hidden'); await showMyDataChoices(); };
+  $('changeFolderBtn').onclick = async () => { $('setupPanel').classList.remove('hidden'); $('folderPanel').classList.remove('hidden'); await showMyDataChoices(); };
   $('openPostBtn').onclick = () => { const ticker = $('tickerInput').value.trim(); const postId = $('postIdInput').value.trim(); if (!ticker || !postId) { showError('티커와 게시글 ID를 모두 입력하십시오.'); return; } setReaderRoute({ ticker, post: postId }, true); openPost(ticker, postId); };
   $('backToCategoryBtn').onclick = () => { if (state.aggregateView) { setReaderRoute({ view: 'all' }, true); showAllPosts(false); return; } if (!state.categoryContext) return; const context = state.categoryContext; setReaderRoute({ ticker: context.ticker, category: context.categoryId }); openCategory(context.ticker, context.categoryId); };
   $('clearCacheBtn').onclick = async () => { if (!window.confirm('이 브라우저에 저장된 게시글과 이미지 캐시를 모두 삭제하시겠습니까? 원본 Google Drive와 MyData 파일은 삭제되지 않습니다.')) return; await dbClear('cache'); await updateCacheStatus(); setMessage('브라우저 캐시를 삭제했습니다. 원본 파일은 그대로 유지됩니다.'); };
