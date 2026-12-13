@@ -2,7 +2,35 @@ rules_version = '2';
 service cloud.firestore {
   match /databases/{database}/documents {
     // Only a signed-in user can read/write their own minimal board-change metadata.
-    // Post text, comments, images, Drive file IDs and OAuth tokens are never stored here.
+    // Post text, comments, images and OAuth tokens are never stored here. The separate settings document contains only the selected MyData folder ID and timestamp.
+    match /users/{userId}/settings/myData {
+      allow read: if request.auth != null && request.auth.uid == userId;
+      allow create, update: if request.auth != null
+        && request.auth.uid == userId
+        && request.resource.data.keys().hasOnly(['folderId', 'updatedAt'])
+        && request.resource.data.keys().hasAll(['folderId', 'updatedAt'])
+        && request.resource.data.folderId is string
+        && request.resource.data.folderId.matches('^[A-Za-z0-9_-]{8,200}
+      allow read: if request.auth != null && request.auth.uid == userId;
+      allow create, update: if request.auth != null
+        && request.auth.uid == userId
+        && request.resource.data.keys().hasOnly([
+          'ticker', 'revision', 'postId', 'operation', 'changeId',
+          'originTab', 'changedAt', 'clientChangedAt'
+        ])
+        && request.resource.data.ticker is string
+        && request.resource.data.revision is int
+        && request.resource.data.changeId is string
+        && request.resource.data.originTab is string
+        && request.resource.data.operation is string;
+      allow delete: if false;
+    }
+  }
+}
+)
+        && request.resource.data.updatedAt == request.time;
+      allow delete: if false;
+    }
     match /users/{userId}/boards/{boardKey} {
       allow read: if request.auth != null && request.auth.uid == userId;
       allow create, update: if request.auth != null
