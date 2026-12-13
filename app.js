@@ -466,7 +466,9 @@
     if (!state.token) throw new Error('Google Drive에 먼저 연결하십시오.');
     const url = new URL(DRIVE_API + path);
     for (const [key, value] of Object.entries(params)) if (value !== undefined && value !== null) url.searchParams.set(key, value);
-    const response = await fetch(url, { headers: { Authorization: `Bearer ${state.token}` }, cache: 'no-store' });
+    const token = state.token;
+    const response = await fetch(url, { headers: { Authorization: `Bearer ${token}` }, cache: 'no-store' });
+    if (token !== state.token) throw Error('Drive 연결이 변경되었습니다.');
     if (response.status === 401) { state.token = null; state.driveFolderReady = false; state.driveWrite = false; setWriteStatus(); setDriveStatus('인증 만료', false, true); $('signInBtn').classList.remove('hidden'); $('signOutBtn').classList.add('hidden'); throw new Error('Google 인증이 만료되었습니다. Google Drive에 다시 연결하십시오.'); }
     if (!response.ok) {
       let detail = ''; try { detail = (await response.json()).error?.message || ''; } catch {}
@@ -674,24 +676,23 @@
     if (state.driveDiscovery) return state.driveDiscovery;
     const token = state.token, savedId = state.myDataId;
     const work = (async () => {
-      await Promise.race([state.firebaseInitial, new Promise(resolve => setTimeout(resolve, 2500))]);
-      const sharedId = await readSharedFolder();
-      if (state.token !== token || state.myDataId !== savedId) return false;
-      let pending = true;
-      try { pending = (await dbAll('outbox')).length > 0; } catch {}
-      if (state.token !== token || state.myDataId !== savedId) return false;
       if (savedId) {
         let meta = null;
         try { meta = await validateDriveRoot(savedId); } catch (error) { if (state.token !== token) throw error; setFolderDiagnostic('저장된 MyData 확인 실패: ' + (error.message || error), true); }
         if (state.token !== token || state.myDataId !== savedId) return false;
         if (meta) {
           rememberDriveFolder(meta);
-          if (sharedId && sharedId !== savedId) state.sharedStatus = '이 기기의 기존 폴더와 공통 폴더가 다릅니다. 원본 확인 후 직접 변경하십시오.';
-          else if (sharedId === savedId) state.sharedStatus = '공통 MyData 연결됨';
-          updateMyDataStatus();
+          // A validated saved folder does not need to wait for Firebase discovery.
+          void refreshSharedConnection().catch(error => console.warn('공통 폴더 확인 실패',error));
           return true;
         }
       }
+      await Promise.race([state.firebaseInitial, new Promise(resolve => setTimeout(resolve, 2500))]);
+      const sharedId = await readSharedFolder();
+      if (state.token !== token || state.myDataId !== savedId) return false;
+      let pending = true;
+      try { pending = (await dbAll('outbox')).length > 0; } catch {}
+      if (state.token !== token || state.myDataId !== savedId) return false;
       if (sharedId && !savedId && !pending) {
         let meta = null;
         try { meta = await validateDriveRoot(sharedId); } catch (error) { if (state.token !== token) throw error; setFolderDiagnostic('공통 MyData 확인 실패: ' + (error.message || error), true); }
@@ -874,6 +875,7 @@
     } catch (error) { setMessage(error.message, true); }
   }
   function signOut() {
+    ++viewGeneration;
     if (state.token && window.google?.accounts?.oauth2?.revoke) google.accounts.oauth2.revoke(state.token, () => {});
     state.token = null; state.tokenClient = null; state.driveFolderReady = false; state.driveWrite = false; state.driveEmail = ''; state.driveIdentityToken = null; state.sharedFolderId = ''; state.sharedStatus = ''; localStorage.removeItem(DRIVE_WRITE_PREF_KEY); if (state.localHandle) state.source = 'local'; else state.source = ''; releaseObjectUrls(); setWriteStatus();
     setDriveStatus('연결 전'); $('signInBtn').classList.remove('hidden'); $('signOutBtn').classList.add('hidden'); $('changeFolderBtn').classList.add('hidden');
@@ -1117,52 +1119,96 @@
     return plain.replace(/\s+/g, ' ').trim().slice(0, 240);
   }
 
-  async function loadIndexedPosts(loaded) {
-    const result = [];
-    if (!Array.isArray(loaded.boardDoc.post_index)) return loaded.boardDoc.state?.posts || [];
-    for (const entry of (loaded.boardDoc.post_index || [])) {
+  let viewGeneration = 0;
+  async function parallelMap(items, limit, task) {
+    const results = new Array(items.length);
+    let cursor = 0;
+    await Promise.all(Array.from({length:Math.min(limit,items.length)},async () => {
+      while (cursor < items.length) {
+        const i = cursor++;
+        results[i] = await task(items[i]);
+      }
+    }));
+    return results;
+  }
+
+  async function loadIndexedPosts(loaded, valid = () => true) {
+    const entries = loaded.boardDoc.post_index;
+    if (!Array.isArray(entries)) return loaded.boardDoc.state?.posts || [];
+    // Only share folder lookups during this read. Writes always resolve paths afresh.
+    const paths = new Map();
+    const results = await parallelMap(entries, 2, async entry => {
       try {
+        if (!valid()) throw Error('목록 조회 중단');
         const parts = safePostPath(entry.path);
         let post;
         if (loaded.source === 'local') {
           let directory = loaded.boardFolderHandle;
-          for (const part of parts.slice(0, -1)) directory = await directory.getDirectoryHandle(part);
+          for (const part of parts.slice(0,-1)) directory = await directory.getDirectoryHandle(part);
           const file = await directory.getFileHandle(parts.at(-1));
           post = JSON.parse(await (await file.getFile()).text());
         } else {
-          let folderId = loaded.boardFolderId;
-          for (const part of parts.slice(0, -1)) folderId = (await uniqueChild(folderId, part, FOLDER_MIME)).id;
-          const file = await uniqueChild(folderId, parts.at(-1));
+          let folder = loaded.boardFolderId;
+          for (const part of parts.slice(0,-1)) {
+            if (!valid()) throw Error('목록 조회 중단');
+            const key = folder + '/' + part;
+            if (!paths.has(key)) paths.set(key,uniqueChild(folder,part,FOLDER_MIME));
+            folder = (await paths.get(key)).id;
+          }
+          const file = await uniqueChild(folder,parts.at(-1));
           post = JSON.parse(await fileText(file.id));
         }
-        if (post?.id === entry.id) result.push(post);
-      } catch (error) { console.warn('게시글 목록 항목을 읽지 못했습니다:', entry.id, error); }
-    }
-    return result;
+        if (post?.id !== entry.id) throw Error('게시글 ID 불일치');
+        return post;
+      } catch (error) {
+        if (!valid()) throw error;
+        loaded.incomplete = true;
+        console.warn('게시글 읽기 실패',entry.id,error);
+        return null;
+      }
+    });
+    return results.filter(Boolean);
   }
 
-  async function availableBoardNames() {
-    state.aggregatePartial = false;
-    if (state.localHandle) {
-      try {
-        if (await state.localHandle.queryPermission({ mode: 'read' }) === 'granted') {
-          const root = await state.localHandle.getDirectoryHandle('MyData_Boards');
-          const names = [];
-          for await (const [name, handle] of root.entries()) if (handle.kind === 'directory') names.push(name);
-          if (names.length) return [...new Set(names.map(normalizedTicker))].sort((a,b) => a.localeCompare(b, 'en'));
-        }
-      } catch (error) { console.info('Local board list unavailable; trying Drive.', error); }
-    }
-    if (state.token && await ensureDriveMyData()) {
-      const root = await uniqueChild(state.myDataId, 'MyData_Boards', FOLDER_MIME);
-      const folders = await listFiles(`'${root.id}' in parents and mimeType='${FOLDER_MIME}' and trashed=false`, 'files(id,name,mimeType)');
-      if (folders.length) return [...new Set(folders.map(item => normalizedTicker(item.name)))].sort((a,b) => a.localeCompare(b, 'en'));
-    }
-    state.aggregatePartial = true;
-    const recent = [];
-    try { recent.push(...JSON.parse(localStorage.getItem('atlasReader.recentBoards') || '[]')); } catch {}
-    return [...new Set(['MyBoard', ...recent.map(normalizedTicker)])];
+  async function cachedBoards(namespace) {
+    const prefix = 'board:' + namespace + ':';
+    try {
+      const db = await openReaderDB();
+      const items = await new Promise((resolve,reject) => {
+        const req = db.transaction('cache','readonly').objectStore('cache').getAll(IDBKeyRange.bound(prefix,prefix+'\uffff'));
+        req.onsuccess = () => resolve(req.result);
+        req.onerror = () => reject(req.error);
+      });
+      return new Map(items.filter(v => v.boardDoc && Array.isArray(v.posts) &&
+        (!Array.isArray(v.boardDoc.post_index) || v.posts.length === v.boardDoc.post_index.length))
+        .map(v => [normalizedTicker(v.key.slice(prefix.length)), v]));
+    } catch { return new Map(); }
   }
+
+  async function boardCatalog(local, rootId) {
+    const catalog = new Map();
+    if (local) {
+      const root = await state.localHandle.getDirectoryHandle('MyData_Boards');
+      for await (const [name,handle] of root.entries()) if (handle.kind === 'directory') catalog.set(normalizedTicker(name),{});
+      return catalog;
+    }
+    const root = await uniqueChild(rootId,'MyData_Boards',FOLDER_MIME);
+    const folders = await listFiles(`'${root.id}' in parents and mimeType='${FOLDER_MIME}' and trashed=false`, 'files(id,name)');
+    for (let i=0;i<folders.length;i+=20) {
+      const group = folders.slice(i,i+20);
+      const parents = group.map(f => `'${f.id}' in parents`).join(' or ');
+      const files = await listFiles(`(${parents}) and name='board.json' and trashed=false`,'files(id,parents,version,modifiedTime)');
+      for (const f of group) {
+        const name = normalizedTicker(f.name);
+        if (catalog.has(name)) throw Error(name+' 게시판 폴더가 중복되었습니다.');
+        const matches = files.filter(file => file.parents?.includes(f.id));
+        if (matches.length > 1) throw Error(name+' 게시판 색인이 중복되었습니다.');
+        catalog.set(name,{folder:f.id,file:matches[0]});
+      }
+    }
+    return catalog;
+  }
+
   function aggregatePostTime(post) {
     for (const value of [post?.created, post?.updated, post?.date]) {
       if (typeof value === 'number' && Number.isFinite(value)) return value < 1e12 ? value * 1000 : value;
@@ -1173,6 +1219,7 @@
   }
   function renderAggregateBoardList() {
     const host = $('allPostsBoards'); if (!host) return;
+    const offset = host.scrollLeft;
     host.replaceChildren();
     const selected = new Set(state.aggregateSelected);
     for (const ticker of state.aggregateBoards) {
@@ -1184,8 +1231,9 @@
       const amount = document.createElement('small'); amount.textContent = `${count}개`;
       label.append(checkbox, name, amount); host.append(label);
     }
+    host.scrollLeft = offset;
   }
-  function renderAggregatePosts() {
+  function renderAggregatePosts(statusOnly = false) {
     if (!$('allPostsView')) return;
     const selected = new Set(state.aggregateSelected);
     const query = $('allPostsSearch').value.trim().toLocaleLowerCase('ko-KR');
@@ -1199,7 +1247,8 @@
       const text = `${row.ticker} ${row.post.title || ''} ${postPreview(row.post)}`.toLocaleLowerCase('ko-KR');
       return !query || text.includes(query);
     }).sort((a,b) => aggregatePostTime(b.post)-aggregatePostTime(a.post));
-    $('allPostsCount').textContent = `${rows.length}개 게시글 · ${selected.size}개 게시판 선택${state.aggregateLoading ? ' · 불러오는 중…' : ''}${state.aggregatePartial ? ' · 최근 게시판 캐시만 표시(Drive 연결 필요)' : ''}`;
+    $('allPostsCount').textContent = `${rows.length}개 게시글 · ${selected.size}개 게시판 선택${state.aggregateLoading ? ' · 불러오는 중…' : ''}${state.aggregatePartial ? ' · 저장된 목록' : ''}${state.aggregateFailed?.length ? ' · 갱신 실패 '+state.aggregateFailed.join(', ') : ''}`;
+    if (statusOnly === true) return;
     const host = $('allPostsList'); host.replaceChildren();
     if (!rows.length) {
       const empty = document.createElement('div'); empty.className = 'empty-state';
@@ -1217,69 +1266,105 @@
     }
     renderAggregateBoardList();
   }
-  async function refreshAggregateBoards(names) {
-    const queue = [...names]; let cursor = 0;
-    const worker = async () => {
-      while (cursor < queue.length) {
-        const ticker = queue[cursor++];
-        try {
-          const loaded = await loadBoardData(ticker);
-          const posts = await loadIndexedPosts(loaded);
-          await cachePut(cacheKeyBoard(ticker, loaded.source), { boardDoc: loaded.boardDoc, boardFolderName: loaded.boardFolderName, source: loaded.source, posts });
-          state.aggregateRows = state.aggregateRows.filter(row => row.ticker !== ticker);
-          for (const post of posts) state.aggregateRows.push({ ticker, boardDoc: loaded.boardDoc, boardFolderName: loaded.boardFolderName, post });
-        } catch (error) { console.warn('전체 게시글을 불러오지 못했습니다:', ticker, error); }
-        renderAggregatePosts();
-      }
-    };
-    await Promise.all(Array.from({length: Math.min(3, queue.length)}, worker));
-    state.aggregateLoading = false; renderAggregatePosts();
+  function boardVersions(items) {
+    return JSON.stringify([...items].map(([name,v])=>[name,v.driveStamp,v.boardDoc.commit_id,v.boardDoc.revision,v.posts.length]).sort());
   }
+  function applyBoards(items, partial, failed = []) {
+    state.lastBoardVersions = boardVersions(items);
+    const before = new Set(state.aggregateBoards);
+    const selected = new Set(state.aggregateSelected);
+    const names = [...items.keys()].sort((a,b)=>a.localeCompare(b,'en'));
+    state.aggregateBoards = names;
+    state.aggregateSelected = names.filter(name => !before.has(name) || selected.has(name));
+    state.aggregateRows = names.flatMap(ticker => {
+      const item = items.get(ticker);
+      return item.posts.map(post => ({ticker,post,boardDoc:item.boardDoc,boardFolderName:item.boardFolderName}));
+    });
+    state.aggregatePartial = partial;
+    state.aggregateFailed = failed;
+    state.aggregateLoading = false;
+    renderAggregatePosts();
+  }
+
   async function showAllPosts(updateRoute = true) {
-    const waitingForDrive = isMobileDevice && !(state.token && state.driveFolderReady);
+    const generation = ++viewGeneration;
+    const local = !!state.localReadable && !isMobileDevice;
+    const connected = local || !!(state.token && state.driveFolderReady);
+    const source = local ? 'local' : 'drive';
+    const namespace = activeCacheNamespace(source);
+    const rootId = state.myDataId;
+    const valid = () => generation === viewGeneration && namespace === activeCacheNamespace(source);
     if (isMobileDevice) {
       $('mobileBoardTitle').textContent = '전체 게시글';
-      $('mobileDriveConnect').classList.toggle('hidden', !waitingForDrive || !!state.token);
+      $('mobileDriveConnect').classList.toggle('hidden', !!state.token);
     }
-    const previousBoards = state.aggregatePartial && !waitingForDrive ? [] : [...state.aggregateBoards];
-    const previousSelected = new Set(state.aggregateSelected);
-    if (state.localReadable || (state.token && state.driveFolderReady) || state.aggregateRows.length) activateReader();
+    if (connected) activateReader();
     else $('readerPanel').classList.remove('hidden');
     state.aggregateView = true; state.categoryContext = null;
-    $('loading').classList.add('hidden'); $('errorPanel').classList.add('hidden'); $('manualOpen').classList.add('hidden');
-    $('categoryView').classList.add('hidden'); $('postView').classList.add('hidden'); $('allPostsView').classList.remove('hidden');
+    for (const id of ['loading','errorPanel','manualOpen','categoryView','postView']) $(id).classList.add('hidden');
+    $('allPostsView').classList.remove('hidden');
     setDrawerOpen(false);
-    if (updateRoute) setReaderRoute({ view: 'all' }, true);
+    if (updateRoute) setReaderRoute({view:'all'},true);
     document.title = '전체 게시글 · Atlas Board';
-    $('allPostsList').replaceChildren();
-    $('allPostsCount').textContent = '게시판 목록을 확인하고 있습니다.';
+    if (state.aggregateNamespace !== namespace) {
+      state.lastBoardVersions = null;
+      state.aggregateNamespace = namespace;
+      state.aggregateBoards = []; state.aggregateRows = []; state.aggregateSelected = [];
+      $('allPostsList').replaceChildren(); $('allPostsBoards').replaceChildren();
+    }
+    const count = $('allPostsCount');
+    if (!state.aggregateBoards.length) count.textContent = connected ? '게시판을 불러오는 중입니다.' : 'Google Drive 연결을 확인하고 있습니다.';
+    const cached = await cachedBoards(namespace);
+    if (!valid()) return;
+    if (!state.aggregateBoards.length && cached.size) applyBoards(cached,true);
+    if (!connected) {
+      if (!state.aggregateBoards.length) count.textContent = 'Google Drive에 연결하면 전체 게시글이 표시됩니다.';
+      return;
+    }
     try {
-      const names = await availableBoardNames();
-      state.aggregateBoards = names;
-      state.aggregateSelected = previousBoards.length ? names.filter(name => previousSelected.has(name)) : [...names];
-      const cached = await Promise.all(names.map(ticker => cacheGet(cacheKeyBoard(ticker))));
-      state.aggregateRows = [];
-      const stale = [];
-      for (let i=0;i<names.length;i++) {
-        const item = cached[i], ticker = names[i];
-        if (item?.boardDoc && Array.isArray(item.posts)) {
-          for (const post of item.posts) state.aggregateRows.push({ticker,boardDoc:item.boardDoc,boardFolderName:item.boardFolderName,post});
-          if (!cacheFresh(item)) stale.push(ticker);
-        } else stale.push(ticker);
-      }
-      if (waitingForDrive) {
-        state.aggregateLoading = false;
-        renderAggregatePosts();
-        if (!state.aggregateRows.length) $('allPostsCount').textContent = 'Google Drive의 MyData를 연결하면 모든 게시판의 글이 표시됩니다.';
-        return;
-      }
-      state.aggregateLoading = stale.length > 0;
-      renderAggregatePosts();
-      if (stale.length) await refreshAggregateBoards(stale);
+      const catalog = await boardCatalog(local,rootId);
+      if (!valid()) return;
+      const next = new Map(), failed = [];
+      await parallelMap([...catalog], 4, async ([ticker,meta]) => {
+        if (!valid()) return;
+        const prior = cached.get(ticker);
+        try {
+          const stamp = meta.file?.version && meta.file.id + ':' + meta.file.version;
+          if (stamp && prior?.driveStamp === stamp) { next.set(ticker,prior); return; }
+          const loaded = local ? await loadBoardDataFromLocal(ticker) :
+            meta.file ? {source,boardFolderName:ticker,boardFolderId:meta.folder,boardDoc:JSON.parse(await fileText(meta.file.id))} :
+            await loadBoardDataFromDrive(ticker);
+          if (!valid()) return;
+          const doc = loaded.boardDoc;
+          const unchanged = prior && doc.commit_id && doc.commit_id === prior.boardDoc.commit_id &&
+            doc.revision === prior.boardDoc.revision && JSON.stringify(doc.post_index) === JSON.stringify(prior.boardDoc.post_index);
+          const posts = unchanged ? prior.posts : await loadIndexedPosts(loaded,valid);
+          if (!valid()) return;
+          const item = {boardDoc:doc,boardFolderName:loaded.boardFolderName,source,posts,driveStamp:stamp};
+          if (loaded.incomplete) {
+            failed.push(ticker);
+            next.set(ticker,prior || item);
+            return;
+          }
+          next.set(ticker,item);
+          await cachePut(cacheKeyBoard(ticker,source),item);
+        } catch (error) {
+          failed.push(ticker);
+          if (prior) next.set(ticker,prior);
+          console.warn('게시판 갱신 실패',ticker,error);
+        }
+      });
+      if (!valid()) return;
+      if (!catalog.size && cached.size) throw Error('Drive 게시판 폴더를 확인해 주세요.');
+      const same = !failed.length && next.size === state.aggregateBoards.length &&
+        next.size > 0 && state.aggregateBoards.every(name => next.has(name) && next.get(name) === cached.get(name)) &&
+        state.lastBoardVersions === boardVersions(next);
+      if (same) {
+        state.aggregatePartial = false; state.aggregateFailed = [];
+        renderAggregatePosts(true);
+      } else applyBoards(next,false,failed);
     } catch (error) {
-      state.aggregateLoading=false;
-      $('allPostsCount').textContent='게시판을 불러오지 못했습니다.';
-      $('allPostsList').textContent=error.message || String(error);
+      if (valid()) count.textContent = (state.aggregateBoards.length ? '기존 목록 유지 · ' : '') + '갱신 실패 · ' + error.message;
     }
   }
 
@@ -1391,7 +1476,9 @@
     $('sourceLabel').textContent = `${sourceLabel} · ${boardFolderName} · Atlas Board`;
   }
   async function openCategory(ticker, categoryId, updateHistory = false, forceRefresh = false) {
+    const generation = ++viewGeneration;
     const key = cacheKeyBoard(ticker); const cached = await cacheGet(key);
+    if (generation !== viewGeneration) return;
     if (cached?.boardDoc && Array.isArray(cached.posts)) {
       state.categoryContext = { ticker, categoryId };
       const displayDoc = { ...cached.boardDoc, state: { ...(cached.boardDoc.state || {}), posts: cached.posts } };
@@ -1403,8 +1490,11 @@
     } else showLoading('카테고리 게시글 목록을 불러오는 중입니다.');
     try {
       const loaded = await loadBoardData(ticker);
+      if (generation !== viewGeneration) return;
       const posts = await loadIndexedPosts(loaded);
-      await cachePut(cacheKeyBoard(ticker, loaded.source), { boardDoc: loaded.boardDoc, boardFolderName: loaded.boardFolderName, source: loaded.source, posts });
+      if (generation !== viewGeneration) return;
+      if (!loaded.incomplete) await cachePut(cacheKeyBoard(ticker, loaded.source), { boardDoc: loaded.boardDoc, boardFolderName: loaded.boardFolderName, source: loaded.source, posts });
+      if (generation !== viewGeneration) return;
       state.currentBoard = { ...loaded, ticker };
       watchFirebaseBoard(ticker);
       state.categoryContext = { ticker, categoryId }; state.source = loaded.source; setWriteStatus();
@@ -1413,15 +1503,18 @@
       renderCategory(ticker, categoryId, displayDoc, loaded.boardFolderName, loaded.source === 'local' ? '로컬 MyData' : 'Google Drive');
       activateReader();
     } catch (error) {
+      if (generation !== viewGeneration) return;
       if (cached?.boardDoc) { $('sourceLabel').textContent = '브라우저 캐시 · 원본 확인 실패'; return; }
       showConnectionOptions(state.token ? 'Google Drive 인증은 완료되었습니다. ' + (error.message || String(error)) : `${error.message || String(error)}\nGoogle Drive에 연결하십시오.`);
     }
   }
   async function openPost(ticker, postId, options = {}) {
+    const generation = ++viewGeneration;
     state.aggregateView = !!options.fromAggregate;
     if (options.fromCategory) state.categoryContext = { ticker, categoryId: options.fromCategory };
     else if (!options.keepCategory) state.categoryContext = null;
     const key = cacheKeyPost(ticker, postId); const cached = await cacheGet(key);
+    if (generation !== viewGeneration) return;
     if (cached?.post && cached?.boardDoc) {
       releaseObjectUrls();
       state.currentPost = { ticker, postId };
@@ -1435,16 +1528,20 @@
     } else { releaseObjectUrls(); showLoading(`${ticker} 게시글을 불러오는 중입니다.`); }
     try {
       const loaded = await loadPostData(ticker, postId);
+      if (generation !== viewGeneration) return;
       state.currentBoard = { ...loaded, ticker };
       watchFirebaseBoard(ticker);
       state.currentPost = { ticker, postId };
       const images = await loadImageBlobs(loaded.post, loaded);
+      if (generation !== viewGeneration) return;
       await cachePut(cacheKeyPost(ticker, postId, loaded.source), { post: loaded.post, boardDoc: loaded.boardDoc, boardFolderName: loaded.boardFolderName, images, source: loaded.source });
+      if (generation !== viewGeneration) return;
       releaseObjectUrls();
       renderPost(loaded.post, loaded.boardDoc, loaded.boardFolderName, imageBlobsToUrls(images));
       $('sourceLabel').textContent = `${loaded.source === 'local' ? '로컬 MyData' : 'Google Drive'} · ${loaded.boardFolderName} · Atlas Board`;
       state.source = loaded.source; setWriteStatus(); activateReader();
     } catch (error) {
+      if (generation !== viewGeneration) return;
       if (cached?.post) { $('sourceLabel').textContent = '브라우저 캐시 · 원본 확인 실패'; return; }
       showConnectionOptions(state.token ? 'Google Drive 인증은 완료되었습니다. ' + (error.message || String(error)) : `${error.message || String(error)}\nGoogle Drive에 연결하십시오.`);
     }
