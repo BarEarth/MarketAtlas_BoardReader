@@ -19,6 +19,11 @@
   state.localReadable = false;
   state.driveFolderReady = false;
   state.driveDiscovery = null;
+  state.driveEmail = '';
+  state.driveIdentityToken = null;
+  state.sharedFolderId = '';
+  state.sharedStatus = '';
+  state.firebaseInitial = new Promise(resolve => { state.resolveFirebaseInitial = resolve; });
   $('clientIdInput').value = state.clientId;
 
 
@@ -112,6 +117,7 @@
     node.classList.toggle('connected', !!connected);
     node.classList.toggle('error', !!error);
     updateConnectionIndicator('driveIndicator', connected, error, text);
+    updateMyDataStatus();
   }
   async function updateSyncStatus() {
     const node = $('syncStatus'); if (!node) return;
@@ -122,7 +128,7 @@
     if (pending) parts.push(`Drive 저장 대기 ${pending}건`);
     if (conflicts) parts.push(`충돌 확인 ${conflicts}건`);
     node.textContent = parts.join(' · ');
-    node.title = 'Firebase는 변경 알림만 전달하며 게시글과 사진 원본은 Google Drive에 저장합니다.';
+    node.title = 'Firebase는 변경 알림과 공통 MyData 폴더 설정만 저장하며 게시글과 사진 원본은 Google Drive에 저장합니다.';
   }
   async function sha256Text(value) {
     const bytes = new TextEncoder().encode(String(value));
@@ -204,7 +210,7 @@
     if (!firebaseConfigured() || !window.firebase?.initializeApp) {
       setFirebaseStatus('Firebase 미설정');
       if ($('firebaseSignInBtn')) { $('firebaseSignInBtn').disabled = true; $('firebaseSignInBtn').textContent = 'Firebase 설정 필요'; }
-      await updateSyncStatus(); return;
+      state.resolveFirebaseInitial(); await updateSyncStatus(); return;
     }
     $('firebaseSignInBtn').disabled = false; $('firebaseSignInBtn').textContent = 'Firebase 동기화 연결';
     try {
@@ -215,6 +221,8 @@
       catch (error) { if (!['failed-precondition', 'unimplemented'].includes(error.code)) console.warn('Firestore 오프라인 캐시 활성화:', error); }
       state.firebaseAuth.onAuthStateChanged(async user => {
         state.firebaseUser = user || null;
+        state.resolveFirebaseInitial();
+        state.sharedFolderId = ''; state.sharedStatus = ''; updateMyDataStatus();
         if (user?.email) localStorage.setItem(DRIVE_ACCOUNT_HINT_KEY, user.email);
         if (user) {
           setFirebaseStatus(`Firebase 연결됨 · ${user.email || 'Google 계정'}`);
@@ -225,6 +233,7 @@
           setFirebaseStatus('Firebase 연결 전'); $('firebaseSignInBtn').classList.remove('hidden'); $('firebaseSignOutBtn').classList.add('hidden');
         }
         await updateSyncStatus();
+        if (user) void refreshSharedConnection();
       });
       try {
         const redirectResult = await state.firebaseAuth.getRedirectResult();
@@ -240,7 +249,7 @@
         setFirebaseStatus(`Firebase 로그인 실패 · ${error.code || '오류'}`, true);
         showSyncNotice(`Firebase 로그인에 실패했습니다: ${error.code || ''} ${error.message || String(error)}. 다시 연결해 주십시오.`);
       }
-    } catch (error) { console.error('Firebase 초기화 실패:', error); setFirebaseStatus('Firebase 초기화 실패', true); }
+    } catch (error) { state.resolveFirebaseInitial(); console.error('Firebase 초기화 실패:', error); setFirebaseStatus('Firebase 초기화 실패', true); }
   }
   async function signInFirebase() {
     if (!state.firebaseAuth) {
@@ -486,6 +495,97 @@
     const folders = await listFiles(`name='MyData' and mimeType='${FOLDER_MIME}' and trashed=false`);
     return folders;
   }
+  function updateMyDataStatus() {
+    const local = !!state.localReadable, drive = !!state.token && !!state.driveFolderReady;
+    const label = drive ? '연결됨 · Google Drive MyData' : (state.token ? 'Drive 인증 완료 · MyData 선택 필요' : 'Drive 연결 전');
+    $('myDataState').textContent = label;
+    $('myDataState').classList.toggle('connected', drive);
+    updateConnectionIndicator('myDataIndicator', drive, false, label);
+    const localLabel = local ? '연결됨 · 로컬 MyData' : '로컬 MyData 미연결';
+    $('localConnectionState').textContent = localLabel;
+    $('localConnectionState').classList.toggle('connected', local);
+    updateConnectionIndicator('localIndicator', local, false, localLabel);
+    $('sharedFolderState').textContent = state.sharedStatus || '공통 폴더: Firebase와 Drive 연결 후 확인';
+    $('shareMyDataBtn').disabled = !(drive && sharedFolderRef());
+    $('drawerFindMyDataBtn').disabled = !state.token;
+  }
+  function normalizedEmail(email) { return String(email || '').trim().toLowerCase(); }
+  function validSharedId(id) { return typeof id === 'string' && /^[A-Za-z0-9_-]{8,200}$/.test(id); }
+  async function identifyDriveAccount() {
+    const token = state.token;
+    if (!token) return '';
+    if (state.driveIdentityToken === token) return state.driveEmail;
+    const about = await driveRequest('/about', { fields: 'user(emailAddress)' });
+    if (state.token !== token) return '';
+    state.driveEmail = normalizedEmail(about.user?.emailAddress);
+    state.driveIdentityToken = token;
+    updateMyDataStatus();
+    return state.driveEmail;
+  }
+  function sharedFolderRef() {
+    if (!state.token || !state.firestore || !state.firebaseUser || !state.driveEmail || state.driveIdentityToken !== state.token || state.driveEmail !== normalizedEmail(state.firebaseUser.email)) return null;
+    return state.firestore.collection('users').doc(state.firebaseUser.uid).collection('settings').doc('myData');
+  }
+  async function readSharedFolder() {
+    const token = state.token, uid = state.firebaseUser?.uid;
+    state.sharedFolderId = '';
+    try {
+      await identifyDriveAccount();
+      if (state.token !== token || state.firebaseUser?.uid !== uid) return '';
+      const ref = sharedFolderRef();
+      if (!ref) {
+        state.sharedStatus = state.firebaseUser ? '공통 폴더: Firebase와 Drive의 동일 계정 확인 필요' : '공통 폴더: Firebase 연결 필요';
+        return '';
+      }
+      const snap = await ref.get({ source: 'server' });
+      if (state.token !== token || state.firebaseUser?.uid !== uid) return '';
+      const id = snap.exists ? snap.data()?.folderId : '';
+      state.sharedFolderId = validSharedId(id) ? id : '';
+      state.sharedStatus = state.sharedFolderId ? '공통 폴더 설정 확인됨' : '공통 폴더 미지정 · 원본 MyData를 지정하십시오.';
+      return state.sharedFolderId;
+    } catch (error) {
+      state.sharedStatus = '공통 폴더 확인 실패 · 기존 Drive 연결은 유지됩니다. (' + (error.code || '오류') + ')';
+      return '';
+    } finally { updateMyDataStatus(); }
+  }
+  async function validateDriveRoot(id) {
+    if (!validSharedId(id)) return null;
+    try {
+      const meta = await driveRequest('/files/' + encodeURIComponent(id), { fields: 'id,name,mimeType,trashed', supportsAllDrives: 'true' });
+      if (meta.name !== 'MyData' || meta.mimeType !== FOLDER_MIME || meta.trashed) return null;
+      const roots = (await childItems(id, 'MyData_Boards')).filter(item => item.mimeType === FOLDER_MIME);
+      return roots.length === 1 ? meta : null;
+    } catch (error) { if (/\((403|404)\)/.test(error.message || '')) return null; throw error; }
+  }
+  async function publishSharedFolder(explicit = false) {
+    const id = state.myDataId, token = state.token, uid = state.firebaseUser?.uid;
+    if (!state.driveFolderReady || !validSharedId(id) || !token || !uid) return false;
+    try {
+      await identifyDriveAccount();
+      const ref = sharedFolderRef();
+      if (!ref || state.token !== token || state.firebaseUser?.uid !== uid || state.myDataId !== id) throw new Error('Firebase와 Google Drive를 동일한 계정으로 연결하십시오.');
+      if (!await validateDriveRoot(id)) throw new Error('MyData 폴더를 확인할 수 없습니다.');
+      if (state.token !== token || state.firebaseUser?.uid !== uid || state.myDataId !== id) return false;
+      const snap = await ref.get({ source: 'server' });
+      const previous = snap.exists ? snap.data()?.folderId : '';
+      if (previous && previous !== id && (!explicit || !window.confirm('다른 공통 MyData가 지정되어 있습니다. 현재 연결된 폴더를 새 공통 폴더로 지정하시겠습니까? 기존 파일은 이동하거나 삭제하지 않습니다.'))) {
+        state.sharedStatus = '공통 폴더와 현재 폴더가 다릅니다. 원본 확인 후 공통 폴더로 지정하십시오.';
+        return false;
+      }
+      await state.firestore.runTransaction(async tx => {
+        const current = await tx.get(ref);
+        if (state.token !== token || state.firebaseUser?.uid !== uid || state.myDataId !== id || (current.exists ? current.data()?.folderId : '') !== previous) throw new Error('연결 또는 공통 폴더가 변경되었습니다. 다시 확인하십시오.');
+        if (previous !== id) tx.set(ref, { folderId: id, updatedAt: firebase.firestore.FieldValue.serverTimestamp() });
+      });
+      state.sharedFolderId = id;
+      state.sharedStatus = '공통 MyData 저장 완료 · 다른 기기에서 자동 확인';
+      return true;
+    } catch (error) {
+      state.sharedStatus = '공통 폴더 저장 실패: ' + (error.code || error.message || '오류');
+      return false;
+    } finally { updateMyDataStatus(); }
+  }
+
   function rememberDriveFolder(folder) {
     state.myDataId = folder.id;
     state.driveFolderReady = true;
@@ -518,42 +618,54 @@
     return valid;
   }
 
-  async function ensureDriveMyData() {
+  async function ensureDriveMyData(showChoices = true) {
     if (!state.token) return false;
     if (state.driveFolderReady && state.myDataId) return true;
     if (state.driveDiscovery) return state.driveDiscovery;
     const token = state.token, savedId = state.myDataId;
     const work = (async () => {
-      if (savedId) {
-        try {
-          const meta = await driveRequest('/files/' + encodeURIComponent(savedId), { fields: 'id,name,mimeType,trashed', supportsAllDrives: 'true' });
-          if (meta.name === 'MyData' && meta.mimeType === FOLDER_MIME && !meta.trashed) {
-            const roots = (await childItems(meta.id, 'MyData_Boards')).filter(item => item.mimeType === FOLDER_MIME);
-            if (roots.length === 1) {
-              if (state.token !== token || state.myDataId !== savedId) return false;
-              rememberDriveFolder(meta);
-              return true;
-            }
-          }
-        } catch (error) {
-          if (!/\((403|404)\)/.test(error.message || '')) throw error;
-        }
-      }
-      const folders = await validDriveMyDataFolders();
+      await Promise.race([state.firebaseInitial, new Promise(resolve => setTimeout(resolve, 2500))]);
+      const sharedId = await readSharedFolder();
       if (state.token !== token || state.myDataId !== savedId) return false;
-      // Do not silently switch a remembered root or redirect pending offline writes.
       let pending = true;
       try { pending = (await dbAll('outbox')).length > 0; } catch {}
       if (state.token !== token || state.myDataId !== savedId) return false;
-      if (!savedId && !pending && folders.length === 1) {
+      if (savedId) {
+        const meta = await validateDriveRoot(savedId);
+        if (state.token !== token || state.myDataId !== savedId) return false;
+        if (meta) {
+          rememberDriveFolder(meta);
+          if (sharedId && sharedId !== savedId) state.sharedStatus = '이 기기의 기존 폴더와 공통 폴더가 다릅니다. 원본 확인 후 직접 변경하십시오.';
+          else if (sharedId === savedId) state.sharedStatus = '공통 MyData 연결됨';
+          updateMyDataStatus();
+          return true;
+        }
+      }
+      if (sharedId && !savedId && !pending) {
+        const meta = await validateDriveRoot(sharedId);
+        if (state.token !== token || state.myDataId !== savedId) return false;
+        if (meta && state.sharedFolderId === sharedId && sharedFolderRef()) {
+          rememberDriveFolder(meta);
+          state.sharedStatus = '공통 MyData 자동 연결됨';
+          updateMyDataStatus();
+          return true;
+        }
+        state.sharedStatus = '공통 폴더 접근 불가 · 직접 확인 필요';
+      }
+      const folders = await validDriveMyDataFolders();
+      if (state.token !== token || state.myDataId !== savedId) return false;
+      if (!savedId && !sharedId && !pending && folders.length === 1) {
         rememberDriveFolder(folders[0]);
         return true;
       }
-      $('setupPanel').classList.remove('hidden');
-      $('folderPanel').classList.remove('hidden');
-      $('clientConfig').classList.add('hidden');
-      await showMyDataChoices(folders);
-      if (folders.length === 1 && (savedId || pending)) setMessage('기존 폴더 또는 저장 대기 데이터 보호를 위해 MyData 폴더를 직접 확인해 선택하십시오.', true);
+      if (showChoices) {
+        $('setupPanel').classList.remove('hidden');
+        $('folderPanel').classList.remove('hidden');
+        $('clientConfig').classList.add('hidden');
+        await showMyDataChoices(folders);
+        if (savedId || pending || sharedId) setMessage('기존 폴더 또는 저장 대기 데이터 보호를 위해 MyData 폴더를 직접 확인해 선택하십시오.', true);
+      }
+      updateMyDataStatus();
       return false;
     })();
     state.driveDiscovery = work;
@@ -561,12 +673,37 @@
     finally { if (state.driveDiscovery === work) state.driveDiscovery = null; }
   }
 
+  async function refreshSharedConnection() {
+    if (!state.token) { updateMyDataStatus(); return; }
+    try {
+      if (state.driveDiscovery) await state.driveDiscovery;
+      if (!state.token) return;
+      if (state.driveFolderReady) {
+        const id = await readSharedFolder();
+        if (id && id !== state.myDataId) state.sharedStatus = '이 기기의 기존 폴더와 공통 폴더가 다릅니다. 원본 확인 후 직접 변경하십시오.';
+        else if (id) state.sharedStatus = '공통 MyData 연결됨';
+        updateMyDataStatus();
+        return;
+      }
+      const ready = await ensureDriveMyData(!state.localReadable);
+      if (ready && !state.localReadable && !$('editorDialog').open) {
+        activateReader('공통 MyData 연결됨');
+        await openCurrentRoute(true);
+      }
+    } catch (error) { console.warn('공통 MyData 확인:', error); }
+  }
+
   async function selectMyDataFolder(folder) {
     try {
       const roots = (await childItems(folder.id, 'MyData_Boards')).filter(item => item.mimeType === FOLDER_MIME);
       if (roots.length !== 1) throw new Error('이 폴더에는 유효한 MyData_Boards 폴더가 하나 있어야 합니다.');
-      if (state.myDataId && state.myDataId !== folder.id && (await dbAll('outbox')).length) throw new Error('저장 대기 데이터가 있습니다. 다른 MyData로 전환하기 전에 기존 대기 데이터를 확인하십시오.');
+      if ($('editorDialog').open || state.flushingOutbox) throw new Error('편집 또는 저장 중에는 폴더를 변경할 수 없습니다.');
+      if (state.myDataId !== folder.id && (await dbAll('outbox')).length) throw new Error('저장 대기 데이터가 있습니다. 다른 MyData로 전환하기 전에 기존 대기 데이터를 확인하십시오.');
+      const token = state.token;
+      if (!await validateDriveRoot(folder.id) || state.token !== token) throw new Error('MyData 폴더 또는 Drive 인증을 다시 확인하십시오.');
+      if ($('editorDialog').open || state.flushingOutbox) throw new Error('편집 또는 저장 중에는 폴더를 변경할 수 없습니다.');
       rememberDriveFolder(folder);
+      if (state.firebaseUser) await publishSharedFolder(false);
       activateReader('MyData 폴더가 연결되었습니다.');
       await openCurrentRoute(true);
     } catch (error) { setMessage(error.message || String(error), true); }
@@ -584,7 +721,7 @@
         if (folder.parents?.[0]) {
           try { const parent = await driveRequest(`/files/${encodeURIComponent(folder.parents[0])}`, { fields: 'id,name' }); parentLabel = parent.name || parentLabel; } catch {}
         }
-        left.textContent = `${folder.name} · 상위 폴더: ${parentLabel}`;
+        left.textContent = `${folder.name} · 상위 폴더: ${parentLabel}${folder.id === state.sharedFolderId ? ' · 공통 지정 폴더' : ''}`;
         const right = document.createElement('small'); right.textContent = `ID ${folder.id.slice(0, 12)}…`;
         button.append(left, right); button.onclick = () => selectMyDataFolder(folder); $('folderChoices').append(button);
       }
@@ -622,7 +759,7 @@
         $('folderPanel').classList.remove('hidden'); $('clientConfig').classList.add('hidden');
         $('readerPanel').classList.remove('hidden');
         setMessage(state.driveWrite ? 'Google Drive 및 편집 권한 연결을 복구했습니다.' : 'Google Drive 연결을 복구했습니다.');
-        state.driveFolderReady = false;
+        state.driveFolderReady = false; state.driveIdentityToken = null; state.driveEmail = ''; state.sharedFolderId = ''; state.sharedStatus = ''; updateMyDataStatus();
         try {
           const localAvailable = await localMyDataAvailable();
           if (!localAvailable) {
@@ -630,6 +767,8 @@
             setWriteStatus();
             setMessage('Google Drive에서 MyData 폴더를 자동으로 확인하고 있습니다.');
             if (!await ensureDriveMyData()) return;
+          } else {
+            try { await ensureDriveMyData(false); } catch (error) { console.warn('Drive 대체 폴더 확인:', error); }
           }
           if ($('editorDialog').open) return;
           activateReader(localAvailable ? '로컬 MyData 우선 사용 · 필요 시 Google Drive 자동 전환' : 'Google Drive MyData 연결됨');
@@ -654,7 +793,7 @@
   }
   function signOut() {
     if (state.token && window.google?.accounts?.oauth2?.revoke) google.accounts.oauth2.revoke(state.token, () => {});
-    state.token = null; state.tokenClient = null; state.driveFolderReady = false; state.driveWrite = false; localStorage.removeItem(DRIVE_WRITE_PREF_KEY); if (state.localHandle) state.source = 'local'; else state.source = ''; releaseObjectUrls(); setWriteStatus();
+    state.token = null; state.tokenClient = null; state.driveFolderReady = false; state.driveWrite = false; state.driveEmail = ''; state.driveIdentityToken = null; state.sharedFolderId = ''; state.sharedStatus = ''; localStorage.removeItem(DRIVE_WRITE_PREF_KEY); if (state.localHandle) state.source = 'local'; else state.source = ''; releaseObjectUrls(); setWriteStatus();
     setDriveStatus('연결 전'); $('signInBtn').classList.remove('hidden'); $('signOutBtn').classList.add('hidden'); $('changeFolderBtn').classList.add('hidden');
     $('clientConfig').classList.remove('hidden'); $('folderPanel').classList.add('hidden');
     $('setupPanel').classList.remove('hidden'); $('categoryView').classList.add('hidden'); setMessage('Google Drive 연결이 해제되었습니다. 로컬 MyData 연결과 캐시는 유지됩니다.');
@@ -1009,7 +1148,7 @@
   async function showAllPosts(updateRoute = true) {
     const previousBoards = [...state.aggregateBoards];
     const previousSelected = new Set(state.aggregateSelected);
-    if (state.localHandle || (state.token && state.myDataId) || state.aggregateRows.length) activateReader();
+    if (state.localReadable || (state.token && state.driveFolderReady) || state.aggregateRows.length) activateReader();
     else $('readerPanel').classList.remove('hidden');
     state.aggregateView = true; state.categoryContext = null;
     $('loading').classList.add('hidden'); $('errorPanel').classList.add('hidden'); $('manualOpen').classList.add('hidden');
@@ -1174,8 +1313,7 @@
       activateReader();
     } catch (error) {
       if (cached?.boardDoc) { $('sourceLabel').textContent = '브라우저 캐시 · 원본 확인 실패'; return; }
-      showConnectionOptions(`${error.message || String(error)}
-로컬 MyData 권한을 허용하거나 Google Drive에 연결하십시오.`);
+      showConnectionOptions(state.token ? 'Google Drive 인증은 완료되었습니다. ' + (error.message || String(error)) : `${error.message || String(error)}\n로컬 MyData 권한을 허용하거나 Google Drive에 연결하십시오.`);
     }
   }
   async function openPost(ticker, postId, options = {}) {
@@ -1207,8 +1345,7 @@
       state.source = loaded.source; setWriteStatus(); activateReader();
     } catch (error) {
       if (cached?.post) { $('sourceLabel').textContent = '브라우저 캐시 · 원본 확인 실패'; return; }
-      showConnectionOptions(`${error.message || String(error)}
-로컬 MyData 권한을 허용하거나 Google Drive에 연결하십시오.`);
+      showConnectionOptions(state.token ? 'Google Drive 인증은 완료되었습니다. ' + (error.message || String(error)) : `${error.message || String(error)}\n로컬 MyData 권한을 허용하거나 Google Drive에 연결하십시오.`);
     }
   }
   function makeId() { return (crypto.randomUUID ? crypto.randomUUID().replace(/-/g, '') : Math.random().toString(36).slice(2) + Date.now().toString(36)).slice(0, 14); }
@@ -1227,6 +1364,7 @@
     allowButton.disabled = !hasTarget;
     revokeButton.textContent = '허용 해제';
     revokeButton.classList.toggle('hidden', !allowed);
+    updateMyDataStatus();
   }
   function disableWriteAccess() {
     const useLocal = !!state.localReadable && state.source !== 'drive';
@@ -1248,10 +1386,18 @@
     if (!state.clientId || !window.google?.accounts?.oauth2) { setMessage('먼저 Google Drive에 연결하고 OAuth 클라이언트 ID를 설정하십시오.', true); return; }
     try {
       const client = google.accounts.oauth2.initTokenClient({
-        client_id: state.clientId, scope: DRIVE_WRITE_SCOPE,
-        callback: response => {
+        client_id: state.clientId, scope: DRIVE_WRITE_SCOPE, login_hint: state.driveEmail || undefined,
+        callback: async response => {
           if (response.error) { setMessage(`Google 편집 권한 승인 실패: ${response.error}`, true); return; }
+          const oldEmail = state.driveEmail, oldToken = state.token;
+          if (!oldEmail || state.driveIdentityToken !== oldToken) { setMessage('먼저 Google Drive 계정을 다시 연결하십시오.', true); return; }
+          // Verify the new token before accepting write access to the current root.
+          try {
+            const check = await fetch(DRIVE_API + '/about?fields=user(emailAddress)', { headers: { Authorization: 'Bearer ' + response.access_token }, cache: 'no-store' });
+            if (!check.ok || normalizedEmail((await check.json()).user?.emailAddress) !== oldEmail || state.token !== oldToken) throw new Error('기존 Drive 계정과 동일한 계정을 선택하십시오.');
+          } catch (error) { setMessage(error.message || String(error), true); return; }
           state.token = response.access_token; state.tokenExpiry = Date.now() + Number(response.expires_in || 3600) * 1000;
+          state.driveIdentityToken = state.token;
           state.driveWrite = true; localStorage.setItem(DRIVE_WRITE_PREF_KEY, 'true'); setWriteStatus();
           setMessage('Google Drive 편집 권한이 승인되었습니다. 기존 MyData 게시글 저장을 사용할 수 있습니다.');
           flushDriveOutbox();
@@ -1666,11 +1812,13 @@
     state.clientId = value; localStorage.setItem('atlasReader.googleClientId', value); setMessage('OAuth 클라이언트 ID를 저장했습니다. Google Drive 연결에 사용할 수 있습니다.');
   };
   $('signInBtn').onclick = signIn; $('signOutBtn').onclick = signOut;
-  $('findFoldersBtn').onclick = showMyDataChoices;
+  $('findFoldersBtn').onclick = () => showMyDataChoices();
+  $('shareMyDataBtn').onclick = async () => { if (await publishSharedFolder(true)) window.alert('공통 MyData 폴더 설정을 저장했습니다.'); };
+  $('drawerFindMyDataBtn').onclick = () => { setDrawerOpen(false); $('changeFolderBtn').click(); };
   $('chooseLocalBtn').onclick = chooseLocalFolder;
   $('allowLocalBtn').onclick = async () => { try { if (await requestLocalPermission()) { activateReader('로컬 MyData 읽기 권한이 허용되었습니다.'); await openCurrentRoute(); } else setMessage('로컬 폴더 권한이 허용되지 않았습니다. Google Drive를 사용하십시오.', true); } catch (error) { setMessage(error.message || String(error), true); } };
   $('changeLocalBtn').onclick = chooseLocalFolder;
-  $('changeFolderBtn').onclick = async () => { $('setupPanel').classList.remove('hidden'); $('folderPanel').classList.remove('hidden'); await showMyDataChoices(); };
+  $('changeFolderBtn').onclick = async () => { setDrawerOpen(false); $('setupPanel').classList.remove('hidden'); $('folderPanel').classList.remove('hidden'); $('clientConfig').classList.toggle('hidden', !!state.token); await readSharedFolder(); await showMyDataChoices(); };
   $('openPostBtn').onclick = () => { const ticker = $('tickerInput').value.trim(); const postId = $('postIdInput').value.trim(); if (!ticker || !postId) { showError('티커와 게시글 ID를 모두 입력하십시오.'); return; } setReaderRoute({ ticker, post: postId }, true); openPost(ticker, postId); };
   $('backToCategoryBtn').onclick = () => { if (state.aggregateView) { setReaderRoute({ view: 'all' }, true); showAllPosts(false); return; } if (!state.categoryContext) return; const context = state.categoryContext; setReaderRoute({ ticker: context.ticker, category: context.categoryId }); openCategory(context.ticker, context.categoryId); };
   $('clearCacheBtn').onclick = async () => { if (!window.confirm('이 브라우저에 저장된 게시글과 이미지 캐시를 모두 삭제하시겠습니까? 원본 Google Drive와 MyData 파일은 삭제되지 않습니다.')) return; await dbClear('cache'); await updateCacheStatus(); setMessage('브라우저 캐시를 삭제했습니다. 원본 파일은 그대로 유지됩니다.'); };
