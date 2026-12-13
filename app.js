@@ -1041,6 +1041,13 @@
     const timeActions = document.createElement('span'); timeActions.className = 'post-meta-time-actions';
     const created = document.createElement('span'); created.className = 'post-created'; created.textContent = dateLabel(post.created); timeActions.append(created);
     const edit = document.createElement('button'); edit.type = 'button'; edit.className = 'ghost post-edit-button'; edit.textContent = '수정'; edit.setAttribute('aria-label', '게시글 수정'); edit.onclick = () => { if (state.currentPost) openEditor(state.currentPost.postId, state.currentPost.ticker, boardDoc, boardFolderName, state.source); }; timeActions.append(edit); $('postMeta').append(timeActions);
+    const remove = document.createElement('button');
+    remove.type = 'button'; remove.className = 'ghost post-edit-button post-delete';
+    remove.textContent = '삭제'; remove.setAttribute('aria-label', '게시글 삭제');
+    const source = state.currentBoard?.source;
+    const namespace = activeCacheNamespace(source);
+    remove.onclick = () => deleteBoardPost(remove, post, boardDoc, boardFolderName, source, namespace);
+    timeActions.append(remove);
     $('postTitle').textContent = post.title || '제목 없음';
     syncDrawerForBoard(state.currentPost?.ticker || '', boardDoc, post.cat || 'root');
     const actions = $('postActions'); actions.replaceChildren();
@@ -1075,7 +1082,7 @@
     }
     $('commentsSection').classList.remove('hidden');
     $('commentInput').value = '';
-    $('addCommentBtn').onclick = () => addComment();
+    $('addCommentBtn').onclick = async () => { const btn = $('addCommentBtn'); btn.disabled = true; try { await addComment(); } finally { btn.disabled = false; } };
   }
   function setReaderRoute(params, replace = false) {
     const query = new URLSearchParams(params);
@@ -1749,7 +1756,94 @@
     await localWriteFile(board.boardFolderHandle, 'board.json', new Blob([JSON.stringify(doc, null, 2)], { type: 'application/json; charset=utf-8' }));
     return { revision: doc.revision, boardDoc: doc };
   }
+  function removeFromBoard(doc, id) {
+    const split = Array.isArray(doc.post_index);
+    const entries = split ? doc.post_index : doc.state?.posts;
+    if (!id || !Array.isArray(entries) || entries.filter(p => p.id === id).length !== 1)
+      throw new Error('삭제할 글을 확인할 수 없습니다. 게시판을 새로고침하세요.');
+    if (split) doc.post_index = entries.filter(p => p.id !== id);
+    if (Array.isArray(doc.state?.posts)) doc.state.posts = doc.state.posts.filter(p => p.id !== id);
+    for (const key of ['postOrder', 'recentViewed']) {
+      if (Array.isArray(doc.state?.[key])) doc.state[key] = doc.state[key].filter(value => value !== id);
+    }
+    doc.revision = Number(doc.revision || 0) + 1;
+    doc.commit_id = makeId() + makeId().slice(0, 10);
+  }
+
+  async function deleteBoardPost(button, post, viewed, ticker, source, namespace) {
+    if (state.deletingPost || !button.isConnected) return;
+    if ($('addCommentBtn').disabled || $('editorDialog').open) return alert('댓글 저장이나 편집을 마친 뒤 다시 시도하세요.');
+    const local = source === 'local';
+    const id = post.id;
+    const current = () => button.isConnected && state.currentPost?.postId === id &&
+      normalizedTicker(state.currentPost.ticker) === normalizedTicker(ticker) && state.currentBoard?.boardDoc === viewed &&
+      activeCacheNamespace(source) === namespace && !$('postView').classList.contains('hidden');
+    const writable = () => local ? state.localHandle && state.localWrite :
+      source === 'drive' && state.token && state.driveWrite && state.driveFolderReady;
+    if (!current()) return alert('게시글을 다시 열어 주세요.');
+    if (!writable()) return alert('원본을 연결하고 왼쪽 메뉴에서 편집 권한을 허용한 뒤 다시 시도하세요.');
+    if (!window.confirm('[' + ticker + '] ' + (post.title || '제목 없음').slice(0,120) +
+      '\n\n이 게시글과 댓글을 게시판에서 삭제할까요?\n복구용 원본 파일과 삭제 전 게시판 백업은 남습니다.')) return;
+    state.deletingPost = true;
+    button.disabled = true;
+    button.textContent = '삭제 중…';
+    let saved = false;
+    try {
+      const queue = await dbAll('outbox');
+      if (queue.some(item => normalizedTicker(item.ticker) === normalizedTicker(ticker) && item.post?.id === id))
+        throw new Error('이 글에 저장 대기 또는 충돌 내역이 있습니다. 먼저 동기화를 완료하세요.');
+      const handle = state.localHandle;
+      if (local && await handle.queryPermission({mode:'readwrite'}) !== 'granted')
+        throw new Error('로컬 폴더의 쓰기 권한을 확인하세요.');
+      const board = await (local ? loadBoardDataFromLocal(ticker) : loadBoardDataFromDrive(ticker));
+      const doc = board.boardDoc;
+      if (doc.revision !== viewed.revision || doc.commit_id !== viewed.commit_id)
+        throw new Error('다른 곳에서 게시판이 변경되어 삭제하지 않았습니다. 새로고침 후 다시 확인하세요.');
+      const original = JSON.stringify(doc);
+      const backup = 'board_backup_' + Date.now() + '.json';
+      const json = text => new Blob([text], {type:'application/json; charset=utf-8'});
+      // Only change the authoritative index. Keep post folders and media recoverable.
+      removeFromBoard(doc, id);
+      const dir = board.boardFolderHandle;
+      const file = local ? await dir.getFileHandle('board.json') : await uniqueChild(board.boardFolderId, 'board.json');
+      if (local) await localWriteFile(dir, backup, json(original));
+      else await driveCreateFile(board.boardFolderId, backup, json(original));
+      const latest = local ? await (await file.getFile()).text() : await fileText(file.id);
+      if (!current() || !writable() || (local && state.localHandle !== handle) || JSON.stringify(JSON.parse(latest)) !== original)
+        throw new Error('게시판이나 연결 상태가 변경되어 삭제를 중단했습니다. 새로고침 후 확인하세요.');
+      const text = JSON.stringify(doc, null, 2);
+      if (local) await localWriteFile(dir, 'board.json', json(text));
+      else await driveUpdateText(file.id, text);
+      saved = true;
+      if (!local) void publishFirebaseChange(ticker, doc.revision, id, 'post-deleted');
+      state.aggregateRows = state.aggregateRows.filter(row => !(row.post.id === id && normalizedTicker(row.ticker) === normalizedTicker(ticker)));
+      const keys = ['board:' + namespace + ':' + ticker.toUpperCase(), 'post:' + namespace + ':' + ticker.toUpperCase() + ':' + id];
+      await Promise.all(keys.map(key => dbDelete('cache',key)));
+      if (!current()) return;
+      const category = !state.aggregateView && state.categoryContext && normalizedTicker(state.categoryContext.ticker) === normalizedTicker(ticker) && state.categoryContext.categoryId;
+      state.currentPost = null;
+      state.currentBoard = null;
+      releaseObjectUrls();
+      $('commentInput').value = '';
+      $('postView').classList.add('hidden');
+      if (category) {
+        setReaderRoute({ticker,category}, true);
+        await openCategory(ticker,category,false,true);
+      } else {
+        setReaderRoute({view:'all'}, true);
+        await showAllPosts(false);
+      }
+    } catch (error) {
+      alert((saved ? '삭제는 완료됐지만 목록 갱신에 실패했습니다. 캐시를 삭제하고 다시 열어 주세요. ' : '') + error.message);
+    } finally {
+      state.deletingPost = false;
+      button.disabled = false;
+      button.textContent = '삭제';
+    }
+  }
+
   async function saveEditorPost() {
+    if (state.deletingPost) return alert("삭제가 끝난 후 다시 시도하세요.");
     const context = state.editorPost; if (!context) return;
     const title = $('editorTitle').value.trim(); const cat = $('editorCategory').value;
     if (!title) { $('editorStatus').textContent = '제목을 입력하십시오.'; $('editorTitle').focus(); return; }
@@ -1783,6 +1877,7 @@
     finally { button.disabled = false; }
   }
   async function addComment() {
+    if (state.deletingPost) return alert("삭제가 끝난 후 다시 시도하세요.");
     const text = $('commentInput').value.trim(); if (!text || !state.currentPost) return;
     if (!(state.localWrite || state.driveWrite)) { setMessage('댓글을 저장하려면 편집 권한을 먼저 허용하십시오.', true); return; }
     try {
