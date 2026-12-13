@@ -221,3 +221,29 @@
 }
 
 @media(max-width:650px){.post-actions .post-new-button{flex:0 0 auto}}
+
+/* Atlas Board 1.6.9 */
+:root{--bg:#091521;--bg-glow:#10354a;--panel:#102135;--panel2:#162c41;--fg:#eef6ff;--line:#263f54;--blue:#68e0ca;--blue-hover:#90f0da;--blue2:#0e756d;--primary-text:#062c30;--link:#89ebdb;--topbar-bg:#091521ef;--input-bg:#0a1927;--muted:#a5b9ca}
+:root[data-theme=light]{--bg:#f3f6fa;--bg-glow:#e5f3f4;--panel:#fff;--panel2:#f2f8f8;--fg:#112943;--line:#dbe5ee;--blue:#087469;--blue-hover:#075e59;--blue2:#087469;--primary-text:white;--link:#076b63;--topbar-bg:#ffffffef;--input-bg:#f7fafc;--muted:#536c81}
+body{font-variant-numeric:tabular-nums;word-break:keep-all;overflow-wrap:anywhere}
+.topbar{box-shadow:0 3px 14px #041a310b}
+.topbar .brand b,.drawer-head strong,.eyebrow{color:var(--blue)}
+.drawer-head strong{letter-spacing:.09em}
+.mobile-drawer .drawer-section{border-radius:15px;border:1px solid var(--line);background:var(--panel);padding:13px}
+.mobile-drawer .drawer-section h2{letter-spacing:.065em;color:var(--muted)}
+.mobile-drawer .drawer-board-button:hover,.aggregate-post-row:hover,.category-post-card:hover{box-shadow:inset 3px 0 var(--blue);background:var(--panel2)}
+body button.primary{background:var(--blue);border-color:transparent;color:var(--primary-text);border-radius:10px;font-weight:750}
+body button.primary:hover{background:var(--blue-hover)}
+body :is(button,input,textarea,select):focus-visible{outline:2px solid var(--blue);outline-offset:3px}
+#setupPanel,.post-card,.category-view,.all-posts-view{border-radius:19px;box-shadow:0 12px 36px #041a310c}
+#setupPanel{background:linear-gradient(145deg,transparent 40%,#28bda408),var(--panel)}
+#setupPanel .reader-hero{position:relative;overflow:hidden;isolation:isolate;background:radial-gradient(ellipse at 90% 0,#176272,transparent 60%),#0c233e;border-radius:15px;padding:clamp(20px,4vw,39px);margin-bottom:20px}
+.reader-hero:after{content:"";position:absolute;z-index:-1;right:-60px;top:-94px;width:310px;height:310px;border-radius:50%;background:repeating-radial-gradient(circle,transparent 0 13px,#85efdb55 14px,transparent 15px);transform:skew(-22deg)}
+#setupPanel .reader-hero h1{color:white;font-size:clamp(23px,4vw,38px);letter-spacing:-.05em;line-height:1.25;margin:14px 0 0}
+#setupPanel .reader-hero .eyebrow{color:#8deedc;font:700 11px monospace;letter-spacing:.15em}
+#setupPanel .lede{line-height:1.8}
+#setupPanel summary{cursor:pointer;font-weight:700}
+.category-post-card,.aggregate-post-row{border-radius:13px;transition:box-shadow .16s}
+.category-post-meta,.category-post-preview,.post-title{line-height:1.55}
+.post-title,.category-view h1,.all-posts-head h1{letter-spacing:-.035em}
+@media(max-width:540px){.reader-hero:after{opacity:.42}.mobile-drawer .drawer-section{padding:10px}#setupPanel{padding:13px}}

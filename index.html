@@ -7,13 +7,13 @@
   <meta name="referrer" content="no-referrer">
   <meta name="theme-color" content="#101820">
   <title>Atlas Board</title>
-  <link rel="stylesheet" href="./styles.css?v=1.6.5">
+  <link rel="stylesheet" href="./styles.css?v=1.6.9">
   <script src="./config.js?v=1.4.5"></script>
   <script src="https://accounts.google.com/gsi/client" defer></script>
   <script src="https://www.gstatic.com/firebasejs/10.14.1/firebase-app-compat.js" defer></script>
   <script src="https://www.gstatic.com/firebasejs/10.14.1/firebase-auth-compat.js" defer></script>
   <script src="https://www.gstatic.com/firebasejs/10.14.1/firebase-firestore-compat.js" defer></script>
-  <script src="./app.js?v=1.6.8" defer></script>
+  <script src="./app.js?v=1.6.9" defer></script>
 </head>
 <body>
   <header class="topbar">
@@ -32,7 +32,7 @@
       <button id="navMyBoard" class="drawer-board-button" type="button"><span class="drawer-nav-icon">▤</span><span>MyBoard</span></button>
       <form id="tickerBoardForm" class="ticker-board-form">
         <label class="sr-only" for="tickerBoardInput">티커 게시판</label>
-        <input id="tickerBoardInput" autocomplete="off" maxlength="15" placeholder="티커 입력 (예: NVEC)">
+        <input id="tickerBoardInput" autocomplete="off" maxlength="15" placeholder="비우면 최근 티커">
         <button class="primary" type="submit">열기</button>
       </form>
       <nav id="recentBoards" class="recent-boards" aria-label="최근 게시판"></nav>
@@ -80,10 +80,10 @@
 
   <main class="shell">
     <section id="setupPanel" class="panel setup-panel">
-      <div class="eyebrow">PRIVATE ATLAS BOARD</div>
-      <h1>Market Atlas 게시글을<br>독립적으로 열고 작성·수정합니다.</h1>
-      <p class="lede">Market Atlas의 START.bat 없이 브라우저에서 게시글을 열고 작성·수정합니다. Firebase는 기기 간 변경 알림과 오프라인 저장 대기열을 보조하며, 원본 게시글과 사진은 Google Drive에 저장합니다. PC에서는 선택한 로컬 MyData를 먼저 읽고, 없거나 접근할 수 없으면 Google Drive를 사용합니다. 스마트폰은 Google Drive를 기본으로 사용합니다.</p>
-      <div class="notice"><strong>로컬 우선 / Google Drive 대체 · 읽기 및 편집</strong><br>PC에서는 사용자가 선택한 MyData 폴더를 우선 사용합니다. 기본은 읽기이며, 별도 편집 권한을 허용한 경우에만 해당 폴더에 저장합니다. 로컬 폴더가 없거나 접근할 수 없으면 Google Drive를 사용합니다. 스마트폰은 Google Drive를 기본 경로로 사용합니다. 게시글과 이미지는 브라우저 IndexedDB에 캐시되며 읽기만 할 때는 원본을 변경하지 않습니다. 게시글을 저장하려면 별도의 편집 권한을 허용해야 합니다. Google Drive 편집 권한은 해당 계정의 Drive 전체에 적용될 수 있으므로 권한 안내를 확인한 뒤 직접 승인하십시오.</div>
+      <div class="reader-hero"><div class="eyebrow">ATLAS　/　BOARD</div>
+      <h1>투자 노트를 열어보세요.</h1></div>
+      <p class="lede">PC에서는 MyData 폴더를 선택하세요. 스마트폰에서는 Google Drive에 연결하세요. 글과 사진을 저장하려면 편집 권한이 필요합니다.</p>
+      <details class="notice"><summary>저장 위치와 편집 권한 안내</summary><p>PC에서 선택한 로컬 폴더에 접근할 수 없으면 Google Drive를 사용합니다. 읽기만 할 때는 원본이 변경되지 않습니다. Drive 편집 권한은 계정의 Drive 전체에 적용될 수 있습니다.</p><p>게시글과 이미지는 이 브라우저에 캐시됩니다. Firebase는 기기 간 변경 알림과 폴더 설정 동기화에 사용됩니다.</p></details>
       <div id="localFolderTools" class="config-box local-folder-tools">
         <label>PC 로컬 MyData 연결 (우선 사용)</label>
         <div class="inline-input"><button id="chooseLocalBtn" class="secondary" type="button">하드디스크에서 MyData 폴더 선택</button><button id="allowLocalBtn" class="secondary hidden" type="button">저장된 폴더 접근 허용</button></div>

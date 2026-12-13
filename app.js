@@ -1851,7 +1851,14 @@
   $('navMyBoard').onclick = () => openBoardFromDrawer('MyBoard');
   $('tickerBoardForm').onsubmit = event => {
     event.preventDefault();
-    const ticker = $('tickerBoardInput').value.trim();
+    let ticker = $('tickerBoardInput').value.trim();
+    if (!ticker) {
+      try {
+        ticker = JSON.parse(localStorage.getItem('atlasReader.recentBoards') || '[]')
+          .find(x => typeof x==='string' && x.toLowerCase()!=='myboard' && /^[A-Za-z0-9][A-Za-z0-9.-]{0,14}$/.test(x)) || '';
+      } catch {}
+      if (ticker) $('tickerBoardInput').value=ticker;
+    }
     if (!/^[A-Za-z0-9][A-Za-z0-9.-]{0,14}$/.test(ticker)) { $('tickerBoardInput').focus(); return; }
     openBoardFromDrawer(ticker);
   };
